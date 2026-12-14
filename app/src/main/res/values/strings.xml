@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">FieldTrack</string>
+    <string name="tracking_channel_name">Work Route Tracking</string>
+    <string name="tracking_channel_description">Persistent notification while FieldTrack records your work shift route.</string>
+    <string name="alerts_channel_name">FieldTrack Alerts</string>
+    <string name="alerts_channel_description">GPS gaps, mock location alerts, task reminders, and approvals.</string>
+    <string name="tracking_notification_title">FieldTrack Active Shift</string>
+    <string name="tracking_notification_body">FieldTrack is recording your work route — tap to open</string>
+    <string name="gps_gap_notification_title">GPS Signal Interrupted</string>
+    <string name="gps_gap_notification_body">No location fix for over 5 minutes while clocked IN. Check GPS and location permissions.</string>
+    <string name="mock_location_notification_title">Mock Location Detected</string>
+    <string name="mock_location_notification_body">A simulated GPS reading was flagged and will be reported to your manager.</string>
+</resources>
