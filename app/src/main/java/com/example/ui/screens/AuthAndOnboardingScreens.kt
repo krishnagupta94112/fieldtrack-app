@@ -217,7 +217,7 @@ fun LoginScreen(
                 Spacer(Modifier.height(24.dp))
 
                 Text(
-                    text = "Phone Number or Email",
+                    text = "Mobile Number or Email",
                     style = MaterialTheme.typography.labelLarge,
                     color = glass.textPrimary
                 )
@@ -225,7 +225,7 @@ fun LoginScreen(
                 OutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it },
-                    placeholder = { Text("+91 98000 00011 or work email") },
+                    placeholder = { Text("Mobile Number or Email") },
                     leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null, tint = glass.textSecondary) },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),

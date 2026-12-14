@@ -94,7 +94,7 @@ data class SanitizedUser(
     @Json(name = "_id") val id: String = "",
     val companyId: String = "",
     val name: String = "",
-    val email: String = "",
+    val email: String? = null,
     val phone: String = "",
     val role: String = "employee",
     val reportingTo: String? = null,

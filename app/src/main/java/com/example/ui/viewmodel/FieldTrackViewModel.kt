@@ -211,23 +211,32 @@ class FieldTrackViewModel(
     // --- Auth & Device Binding ---
 
     fun login(phone: String, password: String) {
-        if (phone.isBlank() || password.isBlank()) {
-            showFeedback("Missing Credentials", "Enter your phone or email and password.", FeedbackTone.ERROR)
+        val trimmedIdentifier = phone.trim()
+        if (trimmedIdentifier.isEmpty()) {
+            showFeedback("Missing Credentials", "Please enter your mobile number or email.", FeedbackTone.ERROR)
+            return
+        }
+        if (password.isBlank()) {
+            showFeedback("Missing Credentials", "Please enter your password.", FeedbackTone.ERROR)
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, feedback = null) }
-            when (val res = repository.login(phone, password)) {
+            when (val res = repository.login(trimmedIdentifier, password)) {
                 is RepoResult.Success -> {
                     syncSessionSnapshotFromStore()
                     _uiState.update { it.copy(isBusy = false) }
                     routeAfterAuth()
                 }
                 is RepoResult.Error -> {
+                    val message = when (res.error.httpCode) {
+                        400, 401 -> "Wrong mobile number/email or password"
+                        else -> res.error.message
+                    }
                     _uiState.update {
                         it.copy(
                             isBusy = false,
-                            feedback = FeedbackBanner("Sign In Failed", res.error.message, FeedbackTone.ERROR)
+                            feedback = FeedbackBanner("Sign In Failed", message, FeedbackTone.ERROR)
                         )
                     }
                 }
