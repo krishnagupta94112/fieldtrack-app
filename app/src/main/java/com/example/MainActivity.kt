@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -46,8 +49,8 @@ private enum class MainTab(
     HOME("Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
     TEAM("Team", Icons.Filled.Groups, Icons.Outlined.Groups, "nav_team"),
     TASKS("Tasks", Icons.Filled.TaskAlt, Icons.Outlined.TaskAlt, "nav_tasks"),
-    CUSTOMERS("Customers", Icons.Filled.Storefront, Icons.Outlined.Storefront, "nav_customers"),
-    MORE("More", Icons.Filled.GridView, Icons.Outlined.GridView, "nav_more")
+    CUSTOMERS("Customers", Icons.Filled.Groups, Icons.Outlined.Groups, "nav_customers"),
+    MORE("More", Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz, "nav_more")
 }
 
 private enum class HomeSubScreen { ROOT, MAP, MY_DAY }
@@ -280,7 +283,9 @@ private fun MainAppShell(
                                 localGaps = localGaps,
                                 timezone = uiState.timezone,
                                 resolvePhotoUrl = resolvePhotoUrl,
-                                onBack = { homeSub = HomeSubScreen.ROOT }
+                                onBack = { homeSub = HomeSubScreen.ROOT },
+                                localPoints = localPoints,
+                                trackingRuntime = trackingRuntime
                             )
                         }
 
@@ -329,7 +334,8 @@ private fun MainAppShell(
                                 checkInPresetCustomer = customer
                                 showCheckInModal = true
                             },
-                            onCreateCustomer = vm::createCustomer
+                            onCreateCustomer = vm::createCustomer,
+                            userName = uiState.user?.name ?: "FT"
                         )
 
                         MainTab.MORE -> when (moreSub) {
@@ -347,7 +353,16 @@ private fun MainAppShell(
                                         else -> Unit
                                     }
                                 },
-                                onSyncNow = vm::triggerManualSync
+                                onSyncNow = vm::triggerManualSync,
+                                userName = uiState.user?.name?.ifBlank { "Field Executive" } ?: "Field Executive",
+                                userSubtitle = buildString {
+                                    append(uiState.user?.jobTitle?.ifBlank { uiState.user.role.replaceFirstChar { it.uppercase() } } ?: "Field Executive")
+                                    uiState.branch?.name?.takeIf { it.isNotBlank() }?.let { append(" • $it") }
+                                },
+                                onOpenMyDay = {
+                                    currentTab = MainTab.HOME
+                                    homeSub = HomeSubScreen.MY_DAY
+                                }
                             )
                             MoreSubScreen.LEAVE -> LeaveScreen(
                                 balances = uiState.leaveBalances,
@@ -410,7 +425,7 @@ private fun MainAppShell(
                         }
                     }
 
-                    // Floating Frosted Liquid Glass Bottom Navigation Bar on compact/medium screens
+                    // Detached Floating Frosted Liquid Glass Bottom Navigation Pill
                     if (!isWideScreen) {
                         GlassBottomNavBar(
                             tabs = visibleTabs,
@@ -492,27 +507,40 @@ private fun GlassBottomNavBar(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassColors.current
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(30.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = if (glass.isDark) 22.dp else 12.dp,
+                shape = shape,
+                spotColor = AuroraIndigo.copy(alpha = 0.32f)
+            )
             .clip(shape)
-            .background(glass.glassFillElevated)
-            .border(1.dp, glass.glassBorderTop, shape)
+            .background(
+                Brush.verticalGradient(listOf(glass.glassFillElevated, glass.glassPill))
+            )
+            .border(
+                width = 1.1.dp,
+                brush = Brush.verticalGradient(listOf(glass.glassBorderTop, glass.glassBorderBottom)),
+                shape = shape
+            )
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
         tabs.forEach { tab ->
             val selected = tab == currentTab
-            val activeBg = if (selected) AuroraBlue.copy(alpha = 0.22f) else Color.Transparent
             val tint = if (selected) AuroraCyan else glass.textSecondary
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(activeBg)
+                    .heightIn(min = 54.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        if (selected) Brush.verticalGradient(listOf(AuroraBlue.copy(alpha = 0.22f), AuroraViolet.copy(alpha = 0.16f)))
+                        else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                    )
                     .clickable { onSelect(tab) }
                     .testTag(tab.tag)
                     .padding(vertical = 6.dp),
@@ -531,18 +559,26 @@ private fun GlassBottomNavBar(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .size(8.dp)
-                                .clip(RoundedCornerShape(50))
+                                .clip(CircleShape)
                                 .background(StatusDangerRed)
                         )
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = tab.label,
                     style = MaterialTheme.typography.labelSmall,
                     color = tint,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1
+                )
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .width(if (selected) 26.dp else 0.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(AuroraCyan, AuroraViolet)))
                 )
             }
         }

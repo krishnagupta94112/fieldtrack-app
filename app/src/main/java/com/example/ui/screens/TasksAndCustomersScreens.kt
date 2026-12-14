@@ -2,29 +2,41 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.*
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.util.TimeAndGeoUtils
 
+/**
+ * 04-tasks: Floating frosted Field Force • TASKS header, bold TASKS display title,
+ * grouped Overdue / Today / Upcoming / Completed sections with colored count pills,
+ * priority flag chips, dual side-by-side gradient Start & Complete buttons, and gated + FAB.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TasksScreen(
@@ -45,93 +57,142 @@ fun TasksScreen(
     val todayKey = remember(timezone) { TimeAndGeoUtils.todayDateKey(timezone) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var completingTask by remember { mutableStateOf<TaskDoc?>(null) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
-    val overdue = remember(tasks, todayKey) {
-        tasks.filter { it.status !in listOf("completed", "cancelled") && it.dueDate.isNotBlank() && it.dueDate < todayKey }
+    val filteredTasks = remember(tasks, searchQuery) {
+        if (searchQuery.isBlank()) tasks
+        else tasks.filter {
+            it.title.contains(searchQuery, ignoreCase = true) ||
+                it.description.contains(searchQuery, ignoreCase = true) ||
+                (it.customerName?.contains(searchQuery, ignoreCase = true) == true)
+        }
     }
-    val todayTasks = remember(tasks, todayKey) {
-        tasks.filter { it.status !in listOf("completed", "cancelled") && it.dueDate == todayKey }
+
+    val overdue = remember(filteredTasks, todayKey) {
+        filteredTasks.filter { it.status !in listOf("completed", "cancelled") && it.dueDate.isNotBlank() && it.dueDate < todayKey }
     }
-    val upcoming = remember(tasks, todayKey) {
-        tasks.filter { it.status !in listOf("completed", "cancelled") && it.dueDate > todayKey }
+    val todayTasks = remember(filteredTasks, todayKey) {
+        filteredTasks.filter { it.status !in listOf("completed", "cancelled") && it.dueDate == todayKey }
     }
-    val completed = remember(tasks) {
-        tasks.filter { it.status == "completed" }
+    val upcoming = remember(filteredTasks, todayKey) {
+        filteredTasks.filter { it.status !in listOf("completed", "cancelled") && (it.dueDate.isBlank() || it.dueDate > todayKey) }
+    }
+    val completed = remember(filteredTasks) {
+        filteredTasks.filter { it.status == "completed" }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
+                .padding(horizontal = 18.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("My Tasks", style = MaterialTheme.typography.headlineLarge, color = glass.textPrimary)
-                        Text("${overdue.size} overdue · ${todayTasks.size} today · ${upcoming.size} upcoming", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+                GlassFloatingHeader(
+                    title = "Field Force • TASKS",
+                    leadingContent = { FieldTrackBrandEmblem(size = 32.dp) },
+                    trailingContent = {
+                        IconButton(
+                            onClick = { showSearch = !showSearch },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showSearch) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = "Search tasks",
+                                tint = glass.textPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh tasks", tint = glass.textPrimary)
+                        }
                     }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh tasks", tint = glass.textPrimary)
-                    }
+                )
+            }
+
+            item {
+                Column(modifier = Modifier.padding(top = 4.dp)) {
+                    Text("TASKS", style = MaterialTheme.typography.displayLarge, color = glass.textPrimary)
+                    Text(
+                        text = "Manage your field tasks • ${filteredTasks.size} total",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
+                }
+            }
+
+            if (showSearch) {
+                item {
+                    GlassSearchBar(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "Filter tasks or customer...",
+                        tag = "tasks_search_input"
+                    )
                 }
             }
 
             if (overdue.isNotEmpty()) {
-                item { SectionHeader("Overdue", StatusDangerRed) }
+                item { TaskSectionHeader("Overdue", overdue.size, StatusDangerRed) }
                 items(overdue, key = { it.id }) { task ->
                     TaskCard(task, true, onStart = { onStartTask(task) }, onComplete = { completingTask = task })
                 }
             }
 
             if (todayTasks.isNotEmpty()) {
-                item { SectionHeader("Today", AuroraBlue) }
+                item { TaskSectionHeader("Today", todayTasks.size, StatusAmber) }
                 items(todayTasks, key = { it.id }) { task ->
                     TaskCard(task, false, onStart = { onStartTask(task) }, onComplete = { completingTask = task })
                 }
             }
 
             if (upcoming.isNotEmpty()) {
-                item { SectionHeader("Upcoming", AuroraViolet) }
+                item { TaskSectionHeader("Upcoming", upcoming.size, AuroraBlue) }
                 items(upcoming, key = { it.id }) { task ->
                     TaskCard(task, false, onStart = { onStartTask(task) }, onComplete = { completingTask = task })
                 }
             }
 
             if (completed.isNotEmpty()) {
-                item { SectionHeader("Completed", StatusWorkingGreen) }
+                item { TaskSectionHeader("Completed", completed.size, StatusWorkingGreen) }
                 items(completed, key = { it.id }) { task ->
                     TaskCard(task, false, onStart = {}, onComplete = {})
                 }
             }
 
-            if (tasks.isEmpty()) {
+            if (filteredTasks.isEmpty()) {
                 item {
-                    GlassCard {
-                        Text("No assigned tasks", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                        Text("Pull refresh or create a field task when enabled.", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+                    GlassCard(cornerRadius = 24.dp) {
+                        Text("No tasks to display", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Tap refresh or add a task if enabled by your company.", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
                     }
                 }
             }
         }
 
         if (canCreateTasks) {
-            FloatingActionButton(
-                onClick = { showCreateSheet = true },
-                containerColor = AuroraBlue,
-                contentColor = androidx.compose.ui.graphics.Color.White,
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
                     .padding(end = 20.dp, bottom = 92.dp)
-                    .testTag("create_task_fab")
+                    .size(58.dp)
+                    .shadow(16.dp, CircleShape, spotColor = AuroraViolet.copy(alpha = 0.6f))
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(AuroraBlue, AuroraViolet)))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                    .testTag("create_task_fab"),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.AddTask, contentDescription = "Create task")
+                IconButton(onClick = { showCreateSheet = true }, modifier = Modifier.fillMaxSize()) {
+                    Icon(Icons.Filled.Add, contentDescription = "Create task", tint = Color.White, modifier = Modifier.size(28.dp))
+                }
             }
         }
     }
@@ -172,7 +233,7 @@ fun TasksScreen(
                     onClick = { onCompleteTask(task, note, photoPath) { completingTask = null } },
                     loading = isBusy,
                     icon = Icons.Filled.DoneAll,
-                    colors = listOf(StatusWorkingGreen, AuroraTeal),
+                    colors = listOf(StatusEmerald, AuroraTeal),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(24.dp))
@@ -246,14 +307,23 @@ fun TasksScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String, color: androidx.compose.ui.graphics.Color) {
-    Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelLarge,
-        color = color,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 6.dp)
-    )
+private fun TaskSectionHeader(title: String, count: Int, color: Color) {
+    val glass = LocalGlassColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = glass.textPrimary,
+            fontWeight = FontWeight.Bold
+        )
+        StatusPill(label = "$count", color = color)
+    }
 }
 
 @Composable
@@ -264,65 +334,92 @@ private fun TaskCard(
     onComplete: () -> Unit
 ) {
     val glass = LocalGlassColors.current
-    val accent = when {
+    val priorityColor = when (task.priority) {
+        "high" -> StatusDangerRed
+        "low" -> StatusNeutralGrey
+        else -> StatusAmber
+    }
+    val cardAccent = when {
         task.status == "completed" -> StatusWorkingGreen
         isOverdue -> StatusDangerRed
         task.status == "in-progress" -> StatusAmber
-        else -> AuroraBlue
+        else -> null
     }
-    GlassCard(cornerRadius = 22.dp, accentColor = accent) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            StatusPill(
-                label = if (isOverdue) "OVERDUE" else task.status.uppercase(),
-                color = accent
-            )
+
+    GlassCard(cornerRadius = 24.dp, accentColor = cardAccent, contentPadding = PaddingValues(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             StatusPill(
                 label = task.priority.uppercase(),
-                color = when (task.priority) {
-                    "high" -> StatusDangerRed
-                    "low" -> StatusNeutralGrey
-                    else -> AuroraViolet
-                }
+                color = priorityColor,
+                icon = Icons.Filled.Flag
+            )
+            Text(
+                text = "Due ${task.dueDate} • ${task.dueTime}",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isOverdue) StatusDangerRed else AuroraCyan,
+                fontWeight = FontWeight.SemiBold
             )
         }
+
         Spacer(Modifier.height(10.dp))
         Text(task.title, style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+
         if (task.description.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(task.description, style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Due ${task.dueDate} at ${task.dueTime}" +
-                (task.customerName?.let { " · $it" } ?: "") +
-                (if (task.repeat != "none") " · Repeats ${task.repeat}" else ""),
-            style = MaterialTheme.typography.labelMedium,
-            color = glass.textSecondary
-        )
+
+        if (!task.customerName.isNullOrBlank() || task.repeat != "none") {
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.LocationOn, contentDescription = null, tint = AuroraCyan, modifier = Modifier.size(15.dp))
+                Text(
+                    text = listOfNotNull(
+                        task.customerName?.takeIf { it.isNotBlank() },
+                        if (task.repeat != "none") "Repeats ${task.repeat}" else null
+                    ).joinToString(" • "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = glass.textSecondary
+                )
+            }
+        }
+
         if (task.status == "pending" || task.status == "in-progress") {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 if (task.status == "pending") {
-                    OutlinedButton(
+                    CompactGradientPillButton(
+                        text = "Start",
+                        icon = Icons.Filled.PlayArrow,
+                        colors = listOf(AuroraBlue, AuroraIndigo),
                         onClick = onStart,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Start")
-                    }
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                Button(
+                CompactGradientPillButton(
+                    text = "Complete",
+                    icon = Icons.Filled.Check,
+                    colors = listOf(AuroraIndigo, AuroraViolet),
                     onClick = onComplete,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("Complete")
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
+        } else if (task.status == "completed") {
+            Spacer(Modifier.height(10.dp))
+            StatusPill("Completed", StatusWorkingGreen, icon = Icons.Filled.CheckCircle)
         }
     }
 }
 
+/**
+ * 05-customers: FieldTrack logo + initials avatar top bar, bold Customers heading,
+ * frosted pill search bar with filter toggle, count subtitle, frosted cards with
+ * rounded-square gradient icon badges and 3 equal-width gradient Call / Navigate / Check-in pills.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomersScreen(
@@ -337,7 +434,8 @@ fun CustomersScreen(
     onOpenHistory: (String) -> Unit,
     onCloseHistory: () -> Unit,
     onCheckInCustomer: (CustomerDoc) -> Unit,
-    onCreateCustomer: (CreateCustomerRequest, () -> Unit) -> Unit
+    onCreateCustomer: (CreateCustomerRequest, () -> Unit) -> Unit,
+    userName: String = "FT"
 ) {
     val context = LocalContext.current
     val glass = LocalGlassColors.current
@@ -345,82 +443,156 @@ fun CustomersScreen(
     var mineOnly by remember { mutableStateOf(true) }
     var showAddSheet by remember { mutableStateOf(false) }
 
+    val badgePalettes = remember {
+        listOf(
+            listOf(AuroraBlue, AuroraViolet),
+            listOf(AuroraTeal, AuroraBlue),
+            listOf(AuroraCyan, AuroraIndigo)
+        )
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 18.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Top Row: FieldTrack emblem + name left, initials avatar right (matching 05-customers)
             item {
-                Text("Customers", style = MaterialTheme.typography.headlineLarge, color = glass.textPrimary)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = {
-                        search = it
-                        onSearch(mineOnly, it)
-                    },
-                    placeholder = { Text("Search name, code, phone, address...") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("customer_search_input")
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = mineOnly,
-                        onClick = { mineOnly = true; onSearch(true, search) },
-                        label = { Text("Mine & Unassigned") }
-                    )
-                    FilterChip(
-                        selected = !mineOnly,
-                        onClick = { mineOnly = false; onSearch(false, search) },
-                        label = { Text("All Company") }
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FieldTrackBrandEmblem(size = 34.dp)
+                        Text("FieldTrack", style = MaterialTheme.typography.titleLarge, color = AuroraBlue, fontWeight = FontWeight.Bold)
+                    }
+                    UserInitialsAvatar(name = userName, size = 44.dp)
                 }
             }
 
-            items(customers, key = { it.id }) { customer ->
-                GlassCard(cornerRadius = 22.dp) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Customers", style = MaterialTheme.typography.displayLarge, color = glass.textPrimary)
+
+                    GlassSearchBar(
+                        value = search,
+                        onValueChange = {
+                            search = it
+                            onSearch(mineOnly, it)
+                        },
+                        placeholder = "Search customers, address, or ID...",
+                        tag = "customer_search_input",
+                        filterActive = !mineOnly,
+                        onFilterClick = {
+                            mineOnly = !mineOnly
+                            onSearch(mineOnly, search)
+                        }
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Text(
+                            text = "${customers.size} customers • ${if (mineOnly) "Mine & Unassigned" else "All Company"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AuroraCyan
+                        )
+                        Text(
+                            text = "Tap card for history",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.textMuted
+                        )
+                    }
+                }
+            }
+
+            items(customers, key = { it.id }) { customer ->
+                val palette = badgePalettes[kotlin.math.abs(customer.id.hashCode()) % badgePalettes.size]
+                GlassCard(
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(16.dp),
+                    onClick = { onOpenHistory(customer.id) }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassIconBadge(
+                            icon = if (customer.assignedTo == null) Icons.Filled.LocationOn else Icons.Filled.Storefront,
+                            contentDescription = customer.name,
+                            colors = palette,
+                            size = 54.dp,
+                            iconSize = 26.dp,
+                            cornerRadius = 18.dp
+                        )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(customer.name, style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = customer.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                // Contract rule: label unassigned customers clearly
+                                if (customer.assignedTo == null) {
+                                    Spacer(Modifier.width(6.dp))
+                                    StatusPill("Unassigned", StatusAmber)
+                                }
+                            }
+                            Spacer(Modifier.height(3.dp))
                             Text(
-                                "${customer.code} · ${customer.contactPerson.ifBlank { customer.phone }}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = glass.textSecondary
+                                text = "${customer.code} • ${customer.totalVisits} visits • ${customer.contactPerson.ifBlank { customer.phone }}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AuroraCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        // Contract: GET /api/mobile/customers?mine=true also includes unassigned customers -> label "Unassigned"
-                        if (customer.assignedTo == null) {
-                            StatusPill("Unassigned", StatusAmber)
-                        } else {
-                            StatusPill("${customer.totalVisits} visits", AuroraCyan)
+                            if (customer.address.isNotBlank()) {
+                                Text(
+                                    text = customer.address,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(customer.address, style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        FilledTonalIconButton(
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // 3 equal-width blue-to-violet gradient pill buttons matching 05-customers
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        CompactGradientPillButton(
+                            text = "Call",
+                            icon = Icons.Filled.Call,
+                            colors = listOf(AuroraBlue, AuroraIndigo),
                             onClick = {
                                 val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${customer.phone}"))
                                 runCatching { context.startActivity(intent) }
                             },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Filled.Call, contentDescription = "Call ${customer.name}")
-                        }
-                        FilledTonalIconButton(
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactGradientPillButton(
+                            text = "Navigate",
+                            icon = Icons.Filled.LocationOn,
+                            colors = listOf(AuroraBlue, AuroraViolet),
                             onClick = {
                                 val geoUri = if (customer.latitude != null && customer.longitude != null) {
                                     Uri.parse("geo:${customer.latitude},${customer.longitude}?q=${customer.latitude},${customer.longitude}(${Uri.encode(customer.name)})")
@@ -429,52 +601,48 @@ fun CustomersScreen(
                                 }
                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }
                             },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Filled.Directions, contentDescription = "Navigate to ${customer.name}")
-                        }
-                        OutlinedButton(
-                            onClick = { onOpenHistory(customer.id) },
-                            modifier = Modifier.height(48.dp),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Text("History")
-                        }
-                        Button(
-                            onClick = { onCheckInCustomer(customer) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactGradientPillButton(
+                            text = "Check-in",
+                            icon = Icons.Filled.CheckCircle,
+                            colors = listOf(AuroraIndigo, AuroraViolet),
                             enabled = isClockedIn,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Text("Check In")
-                        }
+                            onClick = { onCheckInCustomer(customer) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
 
             if (customers.isEmpty()) {
                 item {
-                    GlassCard {
+                    GlassCard(cornerRadius = 24.dp) {
                         Text("No customers found", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                        Text("Try clearing search or switch to All Company.", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Try clearing search or tapping the filter icon to view All Company.", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
                     }
                 }
             }
         }
 
         if (canAddCustomer) {
-            FloatingActionButton(
-                onClick = { showAddSheet = true },
-                containerColor = AuroraTeal,
-                contentColor = androidx.compose.ui.graphics.Color.White,
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
                     .padding(end = 20.dp, bottom = 92.dp)
-                    .testTag("add_customer_fab")
+                    .size(58.dp)
+                    .shadow(16.dp, CircleShape, spotColor = AuroraTeal.copy(alpha = 0.55f))
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(AuroraTeal, AuroraBlue)))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                    .testTag("add_customer_fab"),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.AddBusiness, contentDescription = "Add customer")
+                IconButton(onClick = { showAddSheet = true }, modifier = Modifier.fillMaxSize()) {
+                    Icon(Icons.Filled.AddBusiness, contentDescription = "Add customer", tint = Color.White, modifier = Modifier.size(26.dp))
+                }
             }
         }
     }
@@ -490,7 +658,7 @@ fun CustomersScreen(
             ) {
                 Text(hist.customer.name, style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "${hist.customer.code} · Total Visits (server): ${hist.customer.totalVisits}",
+                    "${hist.customer.code} • Total Visits (server): ${hist.customer.totalVisits}",
                     style = MaterialTheme.typography.bodySmall
                 )
                 if (hist.visits.isEmpty()) {

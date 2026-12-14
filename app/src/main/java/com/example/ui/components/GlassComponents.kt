@@ -10,15 +10,24 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -26,6 +35,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -35,8 +45,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 /**
- * Full-bleed Liquid Glass ambient canvas with soft blurred aurora gradient orbs
- * (blue, violet, teal) matching the FieldTrack admin design family.
+ * Full-bleed Liquid Glass cosmic aurora canvas with soft blurred blue, violet,
+ * indigo, and cyan-teal nebula glows matching the 16 FieldTrack reference screens.
  */
 @Composable
 fun AuroraBackground(
@@ -52,36 +62,50 @@ fun AuroraBackground(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val blueAlpha = if (glass.isDark) 0.34f else 0.18f
-            val violetAlpha = if (glass.isDark) 0.28f else 0.15f
-            val tealAlpha = if (glass.isDark) 0.22f else 0.14f
+            val blueA = if (glass.isDark) 0.36f else 0.20f
+            val violetA = if (glass.isDark) 0.34f else 0.16f
+            val tealA = if (glass.isDark) 0.26f else 0.16f
+            val cyanA = if (glass.isDark) 0.20f else 0.12f
 
+            // Top-left deep electric blue glow
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(AuroraBlue.copy(alpha = blueAlpha), Color.Transparent),
-                    center = Offset(w * 0.15f, h * 0.10f),
+                    colors = listOf(AuroraBlue.copy(alpha = blueA), Color.Transparent),
+                    center = Offset(w * 0.10f, h * 0.14f),
+                    radius = w * 0.88f
+                ),
+                radius = w * 0.88f,
+                center = Offset(w * 0.10f, h * 0.14f)
+            )
+            // Mid-right luminous violet/purple nebula
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(AuroraViolet.copy(alpha = violetA), AuroraPurple.copy(alpha = violetA * 0.45f), Color.Transparent),
+                    center = Offset(w * 0.92f, h * 0.36f),
                     radius = w * 0.85f
                 ),
                 radius = w * 0.85f,
-                center = Offset(w * 0.15f, h * 0.10f)
+                center = Offset(w * 0.92f, h * 0.36f)
             )
+            // Center-left cyan-teal silk aurora wisp
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(AuroraViolet.copy(alpha = violetAlpha), Color.Transparent),
-                    center = Offset(w * 0.88f, h * 0.28f),
+                    colors = listOf(AuroraTeal.copy(alpha = tealA), AuroraCyan.copy(alpha = cyanA * 0.5f), Color.Transparent),
+                    center = Offset(w * 0.16f, h * 0.62f),
                     radius = w * 0.78f
                 ),
                 radius = w * 0.78f,
-                center = Offset(w * 0.88f, h * 0.28f)
+                center = Offset(w * 0.16f, h * 0.62f)
             )
+            // Bottom-right indigo/violet depth glow
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(AuroraTeal.copy(alpha = tealAlpha), Color.Transparent),
-                    center = Offset(w * 0.30f, h * 0.88f),
-                    radius = w * 0.80f
+                    colors = listOf(AuroraIndigo.copy(alpha = blueA * 0.85f), Color.Transparent),
+                    center = Offset(w * 0.80f, h * 0.88f),
+                    radius = w * 0.82f
                 ),
-                radius = w * 0.80f,
-                center = Offset(w * 0.30f, h * 0.88f)
+                radius = w * 0.82f,
+                center = Offset(w * 0.80f, h * 0.88f)
             )
         }
         content()
@@ -89,7 +113,8 @@ fun AuroraBackground(
 }
 
 /**
- * Translucent frosted glass card with thin bright specular rim and soft deep shadow.
+ * Frosted Apple-like Liquid Glass card with translucent gradient sheen,
+ * bright specular edge highlight, and soft deep shadow.
  */
 @Composable
 fun GlassCard(
@@ -103,30 +128,328 @@ fun GlassCard(
 ) {
     val glass = LocalGlassColors.current
     val shape = RoundedCornerShape(cornerRadius)
-    val fill = if (elevated) glass.glassFillElevated else glass.glassFill
+    val fillBrush = if (elevated) {
+        Brush.verticalGradient(
+            colors = listOf(
+                glass.glassFillElevated,
+                glass.glassFillBottom
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                glass.glassFillTop,
+                glass.glassFillBottom
+            )
+        )
+    }
     val borderBrush = Brush.verticalGradient(
         colors = listOf(
-            accentColor?.copy(alpha = 0.55f) ?: glass.glassBorderTop,
+            accentColor?.copy(alpha = 0.65f) ?: glass.glassBorderTop,
+            accentColor?.copy(alpha = 0.28f) ?: glass.glassBorderMid,
             glass.glassBorderBottom
         )
     )
 
     val baseMod = modifier
         .shadow(
-            elevation = if (glass.isDark) 18.dp else 10.dp,
+            elevation = if (glass.isDark) 20.dp else 12.dp,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.55f else 0.14f),
-            spotColor = (accentColor ?: AuroraBlue).copy(alpha = if (glass.isDark) 0.22f else 0.10f)
+            ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.60f else 0.12f),
+            spotColor = (accentColor ?: AuroraIndigo).copy(alpha = if (glass.isDark) 0.28f else 0.12f)
         )
         .clip(shape)
-        .background(fill)
-        .border(width = 1.dp, brush = borderBrush, shape = shape)
+        .background(fillBrush)
+        .border(width = 1.1.dp, brush = borderBrush, shape = shape)
         .let { if (onClick != null) it.clickable(onClick = onClick) else it }
 
     Column(
         modifier = baseMod.padding(contentPadding),
         content = content
     )
+}
+
+/**
+ * Floating frosted glass top header pill seen across My Day, Tasks, Leave,
+ * KM Claim, Forms, Notifications, and More reference screens.
+ */
+@Composable
+fun GlassFloatingHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    backTag: String = "header_back_button",
+    leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null
+) {
+    val glass = LocalGlassColors.current
+    val shape = RoundedCornerShape(26.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (glass.isDark) 14.dp else 8.dp,
+                shape = shape,
+                spotColor = AuroraBlue.copy(alpha = 0.22f)
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(listOf(glass.glassFillTop, glass.glassPill))
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(glass.glassBorderTop, glass.glassBorderBottom)),
+                shape = shape
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (onBack != null) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag(backTag)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = glass.textPrimary
+                )
+            }
+        } else if (leadingContent != null) {
+            leadingContent()
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = glass.textPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glass.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (trailingContent != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                content = trailingContent
+            )
+        }
+    }
+}
+
+/**
+ * Custom Canvas Liquid Glass location-pin/shield brand emblem matching Splash,
+ * Login, Device PIN, Permissions, Customers, and More screenshots.
+ */
+@Composable
+fun FieldTrackBrandEmblem(
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val topY = h * 0.08f
+        val pinPath = Path().apply {
+            moveTo(cx, h * 0.94f)
+            cubicTo(w * 0.14f, h * 0.62f, w * 0.12f, h * 0.36f, w * 0.16f, h * 0.25f)
+            cubicTo(w * 0.24f, topY, w * 0.76f, topY, w * 0.84f, h * 0.25f)
+            cubicTo(w * 0.88f, h * 0.36f, w * 0.86f, h * 0.62f, cx, h * 0.94f)
+            close()
+        }
+        // Soft outer luminous glow
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(AuroraCyan.copy(alpha = 0.38f), AuroraViolet.copy(alpha = 0.22f), Color.Transparent),
+                center = Offset(cx, h * 0.45f),
+                radius = w * 0.62f
+            ),
+            radius = w * 0.62f,
+            center = Offset(cx, h * 0.45f)
+        )
+        // Frosted pin fill
+        drawPath(
+            path = pinPath,
+            brush = Brush.linearGradient(
+                colors = listOf(AuroraCyan.copy(alpha = 0.90f), AuroraBlue.copy(alpha = 0.92f), AuroraViolet.copy(alpha = 0.95f)),
+                start = Offset(0f, 0f),
+                end = Offset(w, h)
+            )
+        )
+        // Specular rim
+        drawPath(
+            path = pinPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.White.copy(alpha = 0.88f), AuroraCyan.copy(alpha = 0.45f), AuroraViolet.copy(alpha = 0.60f))
+            ),
+            style = Stroke(width = (w * 0.045f).coerceAtLeast(1.8f))
+        )
+        // Inner hollow compass ring
+        drawCircle(
+            color = Color.White.copy(alpha = 0.95f),
+            radius = w * 0.16f,
+            center = Offset(cx, h * 0.38f),
+            style = Stroke(width = (w * 0.065f).coerceAtLeast(2.2f))
+        )
+    }
+}
+
+/**
+ * Rounded-square frosted gradient icon badge matching Customers, Notifications,
+ * Permissions, and More grid cards.
+ */
+@Composable
+fun GlassIconBadge(
+    icon: ImageVector,
+    contentDescription: String?,
+    colors: List<Color>,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    iconSize: Dp = 24.dp,
+    cornerRadius: Dp = 16.dp
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .size(size)
+            .shadow(8.dp, shape, spotColor = colors.first().copy(alpha = 0.40f))
+            .clip(shape)
+            .background(Brush.linearGradient(colors))
+            .border(1.dp, Color.White.copy(alpha = 0.42f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+/**
+ * Circular gradient user initials avatar (seen in Customers, Settings, Team, More).
+ */
+@Composable
+fun UserInitialsAvatar(
+    name: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    colors: List<Color> = listOf(AuroraBlue, AuroraViolet)
+) {
+    val initials = remember(name) {
+        name.trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .map { it.first().uppercaseChar() }
+            .joinToString("")
+            .ifBlank { "FT" }
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .shadow(10.dp, CircleShape, spotColor = colors.first().copy(alpha = 0.45f))
+            .clip(CircleShape)
+            .background(Brush.linearGradient(colors))
+            .border(1.2.dp, Color.White.copy(alpha = 0.55f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initials,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = (size.value * 0.36f).sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = Color.White
+        )
+    }
+}
+
+/**
+ * Frosted pill search bar with optional trailing filter toggle button.
+ */
+@Composable
+fun GlassSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    tag: String = "glass_search_input",
+    onFilterClick: (() -> Unit)? = null,
+    filterActive: Boolean = false
+) {
+    val glass = LocalGlassColors.current
+    val shape = RoundedCornerShape(26.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(glass.glassFillTop, glass.glassPill)))
+            .border(1.dp, Brush.verticalGradient(listOf(glass.glassBorderTop, glass.glassBorderBottom)), shape)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = {
+                Text(placeholder, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            leadingIcon = {
+                Icon(Icons.Filled.Search, contentDescription = null, tint = glass.textSecondary)
+            },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedTextColor = glass.textPrimary,
+                unfocusedTextColor = glass.textPrimary,
+                cursorColor = AuroraCyan
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .testTag(tag)
+        )
+        if (onFilterClick != null) {
+            IconButton(
+                onClick = onFilterClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(if (filterActive) AuroraBlue.copy(alpha = 0.25f) else Color.Transparent)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = "Filter",
+                    tint = if (filterActive) AuroraCyan else glass.textSecondary
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -141,7 +464,7 @@ fun StatusPill(
         modifier = modifier
             .clip(shape)
             .background(color.copy(alpha = 0.18f))
-            .border(1.dp, color.copy(alpha = 0.45f), shape)
+            .border(1.dp, color.copy(alpha = 0.52f), shape)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -180,24 +503,31 @@ fun GradientActionButton(
     enabled: Boolean = true,
     loading: Boolean = false,
     icon: ImageVector? = null,
-    colors: List<Color> = listOf(AuroraBlue, AuroraViolet),
+    colors: List<Color> = listOf(AuroraBlue, AuroraIndigo, AuroraViolet),
+    cornerRadius: Dp = 26.dp,
     tag: String = "gradient_button"
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(cornerRadius)
     val gradient = Brush.horizontalGradient(
-        if (enabled) colors else listOf(StatusNeutralGrey.copy(alpha = 0.45f), StatusNeutralGrey.copy(alpha = 0.35f))
+        if (enabled) colors else listOf(StatusNeutralGrey.copy(alpha = 0.42f), StatusNeutralGrey.copy(alpha = 0.30f))
     )
     Box(
         modifier = modifier
             .heightIn(min = 54.dp)
             .shadow(
-                elevation = if (enabled) 12.dp else 0.dp,
+                elevation = if (enabled) 16.dp else 0.dp,
                 shape = shape,
-                spotColor = colors.first().copy(alpha = 0.45f)
+                spotColor = colors.first().copy(alpha = 0.55f)
             )
             .clip(shape)
             .background(gradient)
-            .border(1.dp, Color.White.copy(alpha = if (enabled) 0.32f else 0.12f), shape)
+            .border(
+                width = 1.1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = if (enabled) 0.55f else 0.15f), Color.White.copy(alpha = 0.12f))
+                ),
+                shape = shape
+            )
             .clickable(enabled = enabled && !loading, onClick = onClick)
             .testTag(tag)
             .padding(horizontal = 20.dp, vertical = 14.dp),
@@ -212,7 +542,7 @@ fun GradientActionButton(
         } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (icon != null) {
                     Icon(
@@ -226,7 +556,9 @@ fun GradientActionButton(
                     text = text,
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -234,25 +566,79 @@ fun GradientActionButton(
 }
 
 /**
- * Press-and-hold ~1.5s button with animated radial progress ring and haptic confirmation.
- * Designed for outdoor thumb use to prevent accidental Attendance IN / OUT taps.
+ * Compact 48dp-tall luminous blue-to-violet pill button used for Tasks (Start/Complete)
+ * and Customers (Call / Navigate / Check-in) cards.
  */
 @Composable
-fun PressAndHoldActionButton(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    gradientColors: List<Color>,
+fun CompactGradientPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    colors: List<Color> = listOf(AuroraBlue, AuroraViolet),
+    tag: String? = null
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val brush = Brush.horizontalGradient(
+        if (enabled) colors else listOf(StatusNeutralGrey.copy(alpha = 0.35f), StatusNeutralGrey.copy(alpha = 0.25f))
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .shadow(if (enabled) 8.dp else 0.dp, shape, spotColor = colors.first().copy(alpha = 0.35f))
+            .clip(shape)
+            .background(brush)
+            .border(1.dp, Color.White.copy(alpha = if (enabled) 0.40f else 0.14f), shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .let { if (tag != null) it.testTag(tag) else it }
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Signature 192dp Circular Press-and-Hold IN / OUT Liquid Glass Orb matching 02-home.webp.
+ * Features double glowing gradient rings, 1.5s animated sweep arc, and haptic confirmation.
+ */
+@Composable
+fun CircularHoldOrbButton(
+    primaryLabel: String,
+    helperLabel: String,
+    ringColors: List<Color>,
     enabled: Boolean,
     isLoading: Boolean,
     holdDurationMs: Long = 1500L,
-    tag: String = "hold_action_button",
+    tag: String = "circular_hold_orb",
     onCompleted: () -> Unit
 ) {
     val view = LocalView.current
+    val glass = LocalGlassColors.current
     var isHolding by remember { mutableStateOf(false) }
     var rawProgress by remember { mutableFloatStateOf(0f) }
-    val smoothProgress by animateFloatAsState(targetValue = rawProgress, label = "hold_ring")
+    val smoothProgress by animateFloatAsState(targetValue = rawProgress, label = "orb_hold_ring")
 
     LaunchedEffect(isHolding, enabled, isLoading) {
         if (isHolding && enabled && !isLoading) {
@@ -274,23 +660,12 @@ fun PressAndHoldActionButton(
         }
     }
 
-    val shape = RoundedCornerShape(28.dp)
-    val bgBrush = Brush.horizontalGradient(
-        if (enabled) gradientColors else listOf(StatusNeutralGrey.copy(alpha = 0.35f), StatusNeutralGrey.copy(alpha = 0.25f))
-    )
+    val activeColors = if (enabled) ringColors else listOf(StatusNeutralGrey, StatusNeutralGrey)
+    val pct = (smoothProgress * 100).toInt()
 
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(84.dp)
-            .shadow(
-                elevation = if (enabled) 18.dp else 0.dp,
-                shape = shape,
-                spotColor = gradientColors.first().copy(alpha = 0.50f)
-            )
-            .clip(shape)
-            .background(bgBrush)
-            .border(1.2.dp, Color.White.copy(alpha = if (enabled) 0.38f else 0.14f), shape)
+            .size(216.dp)
             .pointerInput(enabled, isLoading) {
                 if (!enabled || isLoading) return@pointerInput
                 detectTapGestures(
@@ -305,78 +680,153 @@ fun PressAndHoldActionButton(
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        // Horizontal fill sweep behind label while holding
-        if (smoothProgress > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(smoothProgress)
-                    .align(Alignment.CenterStart)
-                    .background(Color.White.copy(alpha = 0.22f))
+        // Outer ambient halo + double neon gradient rings + hold sweep arc
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerR = size.minDimension / 2f
+
+            // Soft outer neon halo
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        activeColors.first().copy(alpha = if (isHolding) 0.42f else 0.28f),
+                        activeColors.last().copy(alpha = if (isHolding) 0.25f else 0.14f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = outerR
+                ),
+                radius = outerR,
+                center = center
             )
+
+            // Subtle outer ring track
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    listOf(activeColors.first().copy(alpha = 0.45f), activeColors.last().copy(alpha = 0.55f), activeColors.first().copy(alpha = 0.45f))
+                ),
+                radius = outerR * 0.87f,
+                center = center,
+                style = Stroke(width = 2.5.dp.toPx())
+            )
+
+            // Main bright glowing gradient ring
+            val ringRadius = outerR * 0.78f
+            val ringStroke = 5.dp.toPx()
+            drawCircle(
+                brush = Brush.linearGradient(
+                    colors = activeColors,
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, size.height)
+                ),
+                radius = ringRadius,
+                center = center,
+                style = Stroke(width = ringStroke)
+            )
+
+            // Animated bright white/cyan progress sweep while holding
+            if (smoothProgress > 0f) {
+                val inset = center.x - ringRadius
+                drawArc(
+                    color = Color.White,
+                    startAngle = -90f,
+                    sweepAngle = 360f * smoothProgress,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = Size(ringRadius * 2f, ringRadius * 2f),
+                    style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
         }
 
-        Row(
+        // Inner frosted dark/light glass orb disc
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                .size(156.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (glass.isDark) {
+                            listOf(Color(0xE8243359), Color(0xF00F172D))
+                        } else {
+                            listOf(Color(0xF5FFFFFF), Color(0xE0DCE7FB))
+                        }
+                    )
+                )
+                .border(
+                    width = 1.2.dp,
+                    brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.58f), activeColors.last().copy(alpha = 0.35f))),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier.size(54.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.24f),
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        style = stroke
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = activeColors.first(),
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(34.dp)
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    Text(
+                        text = primaryLabel,
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 44.sp,
+                            lineHeight = 46.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = glass.textPrimary
                     )
-                    if (smoothProgress > 0f) {
-                        drawArc(
-                            color = Color.White,
-                            startAngle = -90f,
-                            sweepAngle = 360f * smoothProgress,
-                            useCenter = false,
-                            style = stroke
-                        )
-                    }
-                }
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(22.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isHolding) "Holding • $pct%" else helperLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isHolding) AuroraCyan else glass.textSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2
                     )
                 }
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isHolding) "Keep holding..." else title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.86f)
-                )
             }
         }
     }
+}
+
+/**
+ * Dashed translucent glass container used for Receipt Photo, Photo Proof, and Signature uploads.
+ */
+@Composable
+fun DashedUploadBox(
+    modifier: Modifier = Modifier,
+    accentColor: Color = AuroraCyan,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val glass = LocalGlassColors.current
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (glass.isDark) Color(0x661C2744) else Color(0x99FFFFFF))
+            .drawBehind {
+                drawRoundRect(
+                    color = accentColor.copy(alpha = 0.55f),
+                    cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                    style = Stroke(
+                        width = 1.4.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                    )
+                )
+            }
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content
+    )
 }
 
 @Composable
@@ -402,16 +852,16 @@ fun MetricGlassTile(
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(accent.copy(alpha = 0.18f)),
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(accent.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
                     tint = accent,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
             Text(
@@ -422,10 +872,10 @@ fun MetricGlassTile(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = value,
-            style = TabularMetricStyle.copy(fontSize = 21.sp, lineHeight = 26.sp),
+            style = TabularMetricStyle.copy(fontSize = 20.sp, lineHeight = 24.sp),
             color = glass.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -468,7 +918,7 @@ fun BannerAlertCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(color.copy(alpha = 0.2f)),
+                    .background(color.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
@@ -502,4 +952,22 @@ fun BannerAlertCard(
             }
         }
     }
+}
+
+@Composable
+fun glassOutlinedFieldColors(): TextFieldColors {
+    val glass = LocalGlassColors.current
+    return OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = glass.glassInput,
+        unfocusedContainerColor = glass.glassInput,
+        focusedBorderColor = AuroraCyan.copy(alpha = 0.85f),
+        unfocusedBorderColor = glass.glassBorderTop.copy(alpha = 0.45f),
+        focusedTextColor = glass.textPrimary,
+        unfocusedTextColor = glass.textPrimary,
+        focusedLabelColor = AuroraCyan,
+        unfocusedLabelColor = glass.textSecondary,
+        focusedPlaceholderColor = glass.textMuted,
+        unfocusedPlaceholderColor = glass.textMuted,
+        cursorColor = AuroraCyan
+    )
 }

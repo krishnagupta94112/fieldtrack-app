@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -39,6 +40,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -93,83 +96,141 @@ fun PhotoProofPickerCard(
         }
     }
 
-    GlassCard(cornerRadius = 20.dp, contentPadding = PaddingValues(14.dp)) {
-        Text(label, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-        Spacer(Modifier.height(8.dp))
+    val openCamera = {
+        if (TimeAndGeoUtils.hasCameraPermission(context)) showCamera = true
+        else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    DashedUploadBox(
+        accentColor = if (!photoPath.isNullOrBlank()) StatusWorkingGreen else AuroraCyan
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                color = glass.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            if (geoTagLat != null && geoTagLng != null) {
+                StatusPill(
+                    label = "GPS Ready",
+                    color = AuroraTeal,
+                    icon = Icons.Filled.GpsFixed
+                )
+            }
+        }
+
+        if (geoTagLat != null && geoTagLng != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "GPS: ${String.format("%.4f, %.4f", geoTagLat, geoTagLng)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = AuroraCyan,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
 
         if (!photoPath.isNullOrBlank()) {
             val file = File(photoPath)
-            if (file.extension.equals("pdf", ignoreCase = true)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Filled.PictureAsPdf, contentDescription = "PDF attached", tint = StatusAmber)
-                    Text(file.name, style = MaterialTheme.typography.bodyMedium, color = glass.textPrimary, modifier = Modifier.weight(1f))
+            val kbSize = (file.length() / 1024L).coerceAtLeast(1L)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(glass.glassInput)
+                    .border(1.dp, glass.glassBorderTop.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (file.extension.equals("pdf", ignoreCase = true)) {
+                    GlassIconBadge(
+                        icon = Icons.Filled.PictureAsPdf,
+                        contentDescription = "PDF attached",
+                        colors = listOf(StatusAmber, Color(0xFFEA580C)),
+                        size = 56.dp
+                    )
+                } else {
+                    AsyncImage(
+                        model = file,
+                        contentDescription = "Captured photo preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
                 }
-            } else {
-                AsyncImage(
-                    model = file,
-                    contentDescription = "Captured photo preview",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(170.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                )
-            }
-            if (geoTagLat != null && geoTagLng != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Geo-tagged: ${String.format("%.5f, %.5f", geoTagLat, geoTagLng)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AuroraTeal
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${kbSize} KB · Geo-tagged locally",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusWorkingGreen
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        if (TimeAndGeoUtils.hasCameraPermission(context)) showCamera = true
-                        else cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Retake")
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                CompactGradientPillButton(
+                    text = "Retake",
+                    icon = Icons.Filled.CameraAlt,
+                    onClick = openCamera,
+                    modifier = Modifier.weight(1f)
+                )
                 OutlinedButton(
                     onClick = { onPhotoSelected(null) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(16.dp)
                 ) {
-                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusDangerRed)
                     Spacer(Modifier.width(6.dp))
-                    Text("Remove")
+                    Text("Remove", color = StatusDangerRed)
                 }
             }
         } else {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(AuroraBlue, AuroraViolet)))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.50f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Tap Camera for live geo-tagged proof or pick from Gallery",
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.textSecondary
+            )
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                FilledTonalButton(
-                    onClick = {
-                        if (TimeAndGeoUtils.hasCameraPermission(context)) showCamera = true
-                        else cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("camera_capture_button"),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Camera")
-                }
+                CompactGradientPillButton(
+                    text = "Camera",
+                    icon = Icons.Filled.CameraAlt,
+                    onClick = openCamera,
+                    modifier = Modifier.weight(1f),
+                    tag = "camera_capture_button"
+                )
                 OutlinedButton(
                     onClick = {
                         photoPickerLauncher.launch(
@@ -180,22 +241,22 @@ fun PhotoProofPickerCard(
                         .weight(1f)
                         .height(48.dp)
                         .testTag("gallery_pick_button"),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(16.dp)
                 ) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(17.dp), tint = AuroraCyan)
                     Spacer(Modifier.width(6.dp))
-                    Text("Gallery")
+                    Text("Gallery", color = glass.textPrimary)
                 }
             }
             if (allowPdf) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 TextButton(
                     onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf", "image/*")) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp), tint = AuroraCyan)
                     Spacer(Modifier.width(6.dp))
-                    Text("Attach PDF / Document")
+                    Text("Attach PDF / Receipt Document", color = AuroraCyan)
                 }
             }
         }
@@ -268,7 +329,6 @@ fun CameraXCaptureDialog(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -305,7 +365,6 @@ fun CameraXCaptureDialog(
                 )
             }
 
-            // Capture shutter
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -370,17 +429,17 @@ fun SignaturePadDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Capture Signature") },
+        title = { Text("Capture Signature", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Sign inside the box below.", style = MaterialTheme.typography.bodySmall)
+                Text("Sign inside the pad below.", style = MaterialTheme.typography.bodySmall)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(220.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(Color.White)
-                        .border(1.5.dp, AuroraBlue.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                        .border(1.5.dp, AuroraBlue.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { start ->

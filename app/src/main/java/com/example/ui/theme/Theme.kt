@@ -15,11 +15,17 @@ data class GlassColors(
     val isDark: Boolean,
     val canvas: Color,
     val glassFill: Color,
+    val glassFillTop: Color,
+    val glassFillBottom: Color,
     val glassFillElevated: Color,
+    val glassPill: Color,
+    val glassInput: Color,
     val glassBorderTop: Color,
+    val glassBorderMid: Color,
     val glassBorderBottom: Color,
     val textPrimary: Color,
-    val textSecondary: Color
+    val textSecondary: Color,
+    val textMuted: Color
 )
 
 val LocalGlassColors = staticCompositionLocalOf {
@@ -27,11 +33,17 @@ val LocalGlassColors = staticCompositionLocalOf {
         isDark = true,
         canvas = MidnightCanvas,
         glassFill = GlassDarkFill,
+        glassFillTop = GlassDarkFillTop,
+        glassFillBottom = GlassDarkFillBottom,
         glassFillElevated = GlassDarkFillElevated,
+        glassPill = GlassDarkPill,
+        glassInput = GlassDarkInput,
         glassBorderTop = GlassDarkBorderTop,
+        glassBorderMid = GlassDarkBorderMid,
         glassBorderBottom = GlassDarkBorderBottom,
         textPrimary = DarkTextPrimary,
-        textSecondary = DarkTextSecondary
+        textSecondary = DarkTextSecondary,
+        textMuted = DarkTextMuted
     )
 }
 
@@ -50,11 +62,11 @@ private val FieldTrackDarkColorScheme = darkColorScheme(
     onBackground = DarkTextPrimary,
     surface = DeepNavySurface,
     onSurface = DarkTextPrimary,
-    surfaceVariant = Color(0xFF16203E),
+    surfaceVariant = Color(0xFF182342),
     onSurfaceVariant = DarkTextSecondary,
     error = StatusDangerRed,
     onError = Color.White,
-    outline = Color(0x3DFFFFFF)
+    outline = Color(0x47FFFFFF)
 )
 
 private val FieldTrackLightColorScheme = lightColorScheme(
@@ -76,14 +88,14 @@ private val FieldTrackLightColorScheme = lightColorScheme(
     onSurfaceVariant = LightTextSecondary,
     error = StatusDangerRed,
     onError = Color.White,
-    outline = Color(0x331E293B)
+    outline = Color(0x381E293B)
 )
 
 val FieldTrackShapes = Shapes(
     small = RoundedCornerShape(14.dp),
     medium = RoundedCornerShape(22.dp),
     large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable
@@ -96,22 +108,34 @@ fun FieldTrackTheme(
             isDark = true,
             canvas = MidnightCanvas,
             glassFill = GlassDarkFill,
+            glassFillTop = GlassDarkFillTop,
+            glassFillBottom = GlassDarkFillBottom,
             glassFillElevated = GlassDarkFillElevated,
+            glassPill = GlassDarkPill,
+            glassInput = GlassDarkInput,
             glassBorderTop = GlassDarkBorderTop,
+            glassBorderMid = GlassDarkBorderMid,
             glassBorderBottom = GlassDarkBorderBottom,
             textPrimary = DarkTextPrimary,
-            textSecondary = DarkTextSecondary
+            textSecondary = DarkTextSecondary,
+            textMuted = DarkTextMuted
         )
     } else {
         GlassColors(
             isDark = false,
             canvas = LightCanvas,
             glassFill = GlassLightFill,
+            glassFillTop = GlassLightFillTop,
+            glassFillBottom = GlassLightFillBottom,
             glassFillElevated = GlassLightFillElevated,
+            glassPill = GlassLightPill,
+            glassInput = GlassLightInput,
             glassBorderTop = GlassLightBorderTop,
+            glassBorderMid = GlassLightBorderMid,
             glassBorderBottom = GlassLightBorderBottom,
             textPrimary = LightTextPrimary,
-            textSecondary = LightTextSecondary
+            textSecondary = LightTextSecondary,
+            textMuted = LightTextMuted
         )
     }
 

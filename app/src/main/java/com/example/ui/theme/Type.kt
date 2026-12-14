@@ -31,9 +31,9 @@ val FieldTrackTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.5).sp
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.6).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = PlusJakartaFontFamily,
@@ -44,7 +44,7 @@ val FieldTrackTypography = Typography(
     ),
     titleLarge = TextStyle(
         fontFamily = PlusJakartaFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
         lineHeight = 24.sp,
         letterSpacing = (-0.2).sp
@@ -97,16 +97,16 @@ val FieldTrackTypography = Typography(
 val TabularMetricStyle = TextStyle(
     fontFamily = TabularMonoFontFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 26.sp,
-    lineHeight = 32.sp,
+    fontSize = 24.sp,
+    lineHeight = 30.sp,
     fontFeatureSettings = "tnum"
 )
 
 val TabularHeroStyle = TextStyle(
     fontFamily = TabularMonoFontFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 38.sp,
-    lineHeight = 44.sp,
-    letterSpacing = (-1.0).sp,
+    fontSize = 42.sp,
+    lineHeight = 48.sp,
+    letterSpacing = (-1.2).sp,
     fontFeatureSettings = "tnum"
 )
