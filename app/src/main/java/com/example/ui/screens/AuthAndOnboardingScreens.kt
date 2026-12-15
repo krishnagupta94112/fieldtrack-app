@@ -405,7 +405,7 @@ fun ServerUrlDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Emulator: http://10.0.2.2:3000\nSame Wi-Fi phone: http://<laptop-LAN-IP>:3000\nProduction: https://your-domain.com",
+                    "Default: https://fieldtrack-admin-backend.onrender.com\nEmulator: http://10.0.2.2:3000\nSame Wi-Fi phone: http://<laptop-LAN-IP>:3000",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedTextField(

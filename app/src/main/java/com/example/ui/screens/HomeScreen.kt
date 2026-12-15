@@ -230,6 +230,7 @@ fun HomeScreen(
                     FeedbackTone.ERROR -> Icons.Filled.ErrorOutline
                     FeedbackTone.INFO -> Icons.Filled.Info
                 },
+                modifier = Modifier.testTag("feedback_banner"),
                 actionLabel = "Dismiss",
                 onAction = onDismissFeedback
             )

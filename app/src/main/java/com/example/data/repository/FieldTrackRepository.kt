@@ -14,10 +14,13 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.squareup.moshi.Types
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.MultipartBody
+import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -35,12 +38,31 @@ class FieldTrackRepository(
     val apiFactory: ApiClientFactory,
     val syncEngine: SyncEngine
 ) {
+    val appContext: Context = context.applicationContext
     private val api get() = apiFactory.api
     private val moshi = sessionStore.moshi
     private val mapAdapter = moshi.adapter<Map<String, String>>(
         Types.newParameterizedType(Map::class.java, String::class.java, String::class.java)
     )
     private val geoAdapter = moshi.adapter(GeoPointInput::class.java)
+
+    private suspend fun preparePhotoPath(
+        photoPath: String?,
+        lat: Double? = null,
+        lng: Double? = null
+    ): String? {
+        if (photoPath.isNullOrBlank()) return null
+        return withContext(Dispatchers.IO) {
+            val file = File(photoPath)
+            if (!file.exists() || !file.isFile) return@withContext photoPath
+            TimeAndGeoUtils.compressPhotoForUpload(
+                sourceFile = file,
+                geoLat = lat,
+                geoLng = lng,
+                capturedIso = TimeAndGeoUtils.nowUtcIso()
+            ).absolutePath
+        }
+    }
 
     val pendingPointsCount: Flow<Int> = db.locationPointDao().observePendingCount()
     val pendingEventsCount: Flow<Int> = db.queuedEventDao().observePendingCount()
@@ -138,7 +160,7 @@ class FieldTrackRepository(
             )
         }
         val timezone = sessionStore.getTimezone()
-        val nowIso = TimeAndGeoUtils.nowIsoInTimezone(timezone)
+        val nowIso = TimeAndGeoUtils.nowUtcIso()
         val todayKey = TimeAndGeoUtils.todayDateKey(timezone)
         val battery = TimeAndGeoUtils.getBatteryLevel(context)
         val req = AttendanceInRequest(
@@ -183,8 +205,7 @@ class FieldTrackRepository(
     }
 
     suspend fun markAttendanceOut(endNote: String, location: GeoPointInput): RepoResult<AttendanceOutResponse> {
-        val timezone = sessionStore.getTimezone()
-        val nowIso = TimeAndGeoUtils.nowIsoInTimezone(timezone)
+        val nowIso = TimeAndGeoUtils.nowUtcIso()
         val battery = TimeAndGeoUtils.getBatteryLevel(context)
         val req = AttendanceOutRequest(
             endNote = endNote.trim(),
@@ -193,8 +214,11 @@ class FieldTrackRepository(
             batteryLevel = battery
         )
 
-        // Flush pending points before OUT if online
-        runCatching { syncEngine.syncAllNow() }
+        // Flush pending points before OUT if online; abort early if token already expired (401)
+        val preSync = runCatching { syncEngine.syncAllNow() }.getOrNull()
+        if (preSync?.authExpired == true || sessionStore.getToken().isNullOrBlank()) {
+            return RepoResult.Error(ParsedApiError(401, SecureSessionStore.SESSION_EXPIRED_MESSAGE))
+        }
 
         return try {
             val resp = api.attendanceOut(req)
@@ -233,7 +257,7 @@ class FieldTrackRepository(
         location: GeoPointInput,
         photoPath: String?
     ): RepoResult<VisitResponse> {
-        val nowIso = TimeAndGeoUtils.nowIsoInTimezone(sessionStore.getTimezone())
+        val nowIso = TimeAndGeoUtils.nowUtcIso()
         val map = mutableMapOf(
             "eventType" to eventType,
             "peopleMetCount" to peopleMetCount.toString(),
@@ -247,14 +271,16 @@ class FieldTrackRepository(
         if (!locationId.isNullOrBlank()) map["locationId"] = locationId
         if (!taskId.isNullOrBlank()) map["taskId"] = taskId
 
+        val compressedPhotoPath = preparePhotoPath(photoPath, location.lat, location.lng)
+
         return try {
             val parts = map.mapValues { ApiClientFactory.textPart(it.value) }
-            val photoPart = ApiClientFactory.filePart("photo", photoPath)
+            val photoPart = ApiClientFactory.filePart("photo", compressedPhotoPath)
             val resp = api.visitCheckInMultipart(parts, photoPart)
             if (resp.isSuccessful && resp.body() != null) RepoResult.Success(resp.body()!!)
             else RepoResult.Error(apiFactory.parseError(resp))
         } catch (io: IOException) {
-            val filesMap = if (!photoPath.isNullOrBlank()) mapOf("photo" to photoPath) else emptyMap()
+            val filesMap = if (!compressedPhotoPath.isNullOrBlank()) mapOf("photo" to compressedPhotoPath) else emptyMap()
             db.queuedEventDao().upsert(
                 QueuedEventEntity(
                     id = UUID.randomUUID().toString(),
@@ -278,7 +304,7 @@ class FieldTrackRepository(
         location: GeoPointInput?,
         photoPath: String?
     ): RepoResult<VisitResponse> {
-        val nowIso = TimeAndGeoUtils.nowIsoInTimezone(sessionStore.getTimezone())
+        val nowIso = TimeAndGeoUtils.nowUtcIso()
         val map = mutableMapOf(
             "eventType" to eventType,
             "peopleMetCount" to peopleMetCount.toString(),
@@ -287,15 +313,17 @@ class FieldTrackRepository(
         )
         if (location != null) map["location"] = geoAdapter.toJson(location)
 
+        val compressedPhotoPath = preparePhotoPath(photoPath, location?.lat, location?.lng)
+
         return try {
             val parts = map.mapValues { ApiClientFactory.textPart(it.value) }
-            val photoPart = ApiClientFactory.filePart("photo", photoPath)
+            val photoPart = ApiClientFactory.filePart("photo", compressedPhotoPath)
             val resp = api.visitCheckOutMultipart(visitId, parts, photoPart)
             if (resp.isSuccessful && resp.body() != null) RepoResult.Success(resp.body()!!)
             else RepoResult.Error(apiFactory.parseError(resp))
         } catch (io: IOException) {
             val queuedMap = map + ("_visitId" to visitId)
-            val filesMap = if (!photoPath.isNullOrBlank()) mapOf("photo" to photoPath) else emptyMap()
+            val filesMap = if (!compressedPhotoPath.isNullOrBlank()) mapOf("photo" to compressedPhotoPath) else emptyMap()
             db.queuedEventDao().upsert(
                 QueuedEventEntity(
                     id = UUID.randomUUID().toString(),
@@ -364,15 +392,16 @@ class FieldTrackRepository(
     ): RepoResult<CompleteTaskResponse> {
         val map = mutableMapOf("completionNote" to note.trim())
         if (location != null) map["location"] = geoAdapter.toJson(location)
+        val compressedPhotoPath = preparePhotoPath(photoPath, location?.lat, location?.lng)
         return try {
             val parts = map.mapValues { ApiClientFactory.textPart(it.value) }
-            val photoPart = ApiClientFactory.filePart("photo", photoPath)
+            val photoPart = ApiClientFactory.filePart("photo", compressedPhotoPath)
             val resp = api.completeMobileTask(taskId, parts, photoPart)
             if (resp.isSuccessful && resp.body() != null) RepoResult.Success(resp.body()!!)
             else RepoResult.Error(apiFactory.parseError(resp))
         } catch (io: IOException) {
             val queuedMap = map + ("_taskId" to taskId)
-            val filesMap = if (!photoPath.isNullOrBlank()) mapOf("photo" to photoPath) else emptyMap()
+            val filesMap = if (!compressedPhotoPath.isNullOrBlank()) mapOf("photo" to compressedPhotoPath) else emptyMap()
             db.queuedEventDao().upsert(
                 QueuedEventEntity(
                     id = UUID.randomUUID().toString(),
@@ -392,6 +421,9 @@ class FieldTrackRepository(
 
     suspend fun getCustomers(mine: Boolean = true, search: String? = null): RepoResult<CustomerListResponse> =
         executeOnlineOnly { api.getMobileCustomers(mine = mine, search = search?.takeIf { it.isNotBlank() }) }
+
+    suspend fun claimCustomer(customerId: String): RepoResult<CustomerResponse> =
+        executeOnlineOnly { api.claimMobileCustomer(customerId) }
 
     suspend fun getCustomerHistory(customerId: String): RepoResult<CustomerHistoryResponse> =
         executeOnlineOnly { api.getMobileCustomerHistory(customerId) }
@@ -448,14 +480,15 @@ class FieldTrackRepository(
             "permissionToTime" to permissionToTime,
             "reason" to reason.trim()
         )
+        val compressedAttachmentPath = preparePhotoPath(attachmentPath)
         return try {
             val parts = map.mapValues { ApiClientFactory.textPart(it.value) }
-            val filePart = ApiClientFactory.filePart("attachment", attachmentPath)
+            val filePart = ApiClientFactory.filePart("attachment", compressedAttachmentPath)
             val resp = api.applyLeave(parts, filePart)
             if (resp.isSuccessful && resp.body() != null) RepoResult.Success(resp.body()!!)
             else RepoResult.Error(apiFactory.parseError(resp))
         } catch (io: IOException) {
-            val filesMap = if (!attachmentPath.isNullOrBlank()) mapOf("attachment" to attachmentPath) else emptyMap()
+            val filesMap = if (!compressedAttachmentPath.isNullOrBlank()) mapOf("attachment" to compressedAttachmentPath) else emptyMap()
             db.queuedEventDao().upsert(
                 QueuedEventEntity(
                     id = UUID.randomUUID().toString(),
@@ -523,14 +556,15 @@ class FieldTrackRepository(
         if (!vehicleType.isNullOrBlank()) map["vehicleType"] = vehicleType
         if (!attendanceDayId.isNullOrBlank()) map["attendanceDayId"] = attendanceDayId
 
+        val compressedReceiptPath = preparePhotoPath(receiptPath)
         return try {
             val parts = map.mapValues { ApiClientFactory.textPart(it.value) }
-            val receiptPart = ApiClientFactory.filePart("receipt", receiptPath)
+            val receiptPart = ApiClientFactory.filePart("receipt", compressedReceiptPath)
             val resp = api.submitReimbursement(parts, receiptPart)
             if (resp.isSuccessful && resp.body() != null) RepoResult.Success(resp.body()!!)
             else RepoResult.Error(apiFactory.parseError(resp))
         } catch (io: IOException) {
-            val filesMap = if (!receiptPath.isNullOrBlank()) mapOf("receipt" to receiptPath) else emptyMap()
+            val filesMap = if (!compressedReceiptPath.isNullOrBlank()) mapOf("receipt" to compressedReceiptPath) else emptyMap()
             db.queuedEventDao().upsert(
                 QueuedEventEntity(
                     id = UUID.randomUUID().toString(),
@@ -562,10 +596,17 @@ class FieldTrackRepository(
     ): RepoResult<FormSubmissionResponse> {
         val map = mutableMapOf("answers" to answersJson)
         if (location != null) map["location"] = geoAdapter.toJson(location)
+        val compressedFilesByField = linkedMapOf<String, String>()
+        filePathsByFieldId.forEach { (fieldId, path) ->
+            val prepared = preparePhotoPath(path, location?.lat, location?.lng)
+            if (!prepared.isNullOrBlank()) {
+                compressedFilesByField[fieldId] = prepared
+            }
+        }
         return try {
             val parts = map.mapValues { ApiClientFactory.textPart(it.value) }
             val files = mutableListOf<MultipartBody.Part>()
-            filePathsByFieldId.forEach { (fieldId, path) ->
+            compressedFilesByField.forEach { (fieldId, path) ->
                 ApiClientFactory.filePart(fieldId, path)?.let { files.add(it) }
             }
             val resp = api.submitMobileForm(formId, parts, files)
@@ -580,7 +621,7 @@ class FieldTrackRepository(
                     priority = QueuedEventEntity.PRIORITY_PHASE2,
                     title = "Form: $formName",
                     payloadJson = mapAdapter.toJson(queuedMap),
-                    fileMapJson = mapAdapter.toJson(filePathsByFieldId)
+                    fileMapJson = mapAdapter.toJson(compressedFilesByField)
                 )
             )
             syncEngine.scheduleBackgroundSync()

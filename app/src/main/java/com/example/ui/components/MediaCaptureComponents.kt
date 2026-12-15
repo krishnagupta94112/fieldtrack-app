@@ -50,6 +50,9 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.ui.theme.*
 import com.example.util.TimeAndGeoUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -66,7 +69,9 @@ fun PhotoProofPickerCard(
 ) {
     val context = LocalContext.current
     val glass = LocalGlassColors.current
+    val scope = rememberCoroutineScope()
     var showCamera by remember { mutableStateOf(false) }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
 
     val cameraPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -79,10 +84,23 @@ fun PhotoProofPickerCard(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val copied = TimeAndGeoUtils.copyUriToAppUploads(context, uri, "photo")
-            if (copied != null) {
-                TimeAndGeoUtils.writeGeoExif(copied, geoTagLat, geoTagLng, TimeAndGeoUtils.nowIsoInTimezone(timezone))
-                onPhotoSelected(copied.absolutePath)
+            isProcessingPhoto = true
+            scope.launch {
+                val compressed = withContext(Dispatchers.IO) {
+                    val copied = TimeAndGeoUtils.copyUriToAppUploads(context, uri, "photo")
+                    copied?.let {
+                        TimeAndGeoUtils.compressPhotoForUpload(
+                            sourceFile = it,
+                            geoLat = geoTagLat,
+                            geoLng = geoTagLng,
+                            capturedIso = TimeAndGeoUtils.nowUtcIso()
+                        )
+                    }
+                }
+                isProcessingPhoto = false
+                if (compressed != null) {
+                    onPhotoSelected(compressed.absolutePath)
+                }
             }
         }
     }
@@ -91,8 +109,22 @@ fun PhotoProofPickerCard(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val copied = TimeAndGeoUtils.copyUriToAppUploads(context, uri, "doc")
-            if (copied != null) onPhotoSelected(copied.absolutePath)
+            isProcessingPhoto = true
+            scope.launch {
+                val prepared = withContext(Dispatchers.IO) {
+                    val copied = TimeAndGeoUtils.copyUriToAppUploads(context, uri, "doc")
+                    copied?.let {
+                        TimeAndGeoUtils.compressPhotoForUpload(
+                            sourceFile = it,
+                            geoLat = geoTagLat,
+                            geoLng = geoTagLng,
+                            capturedIso = TimeAndGeoUtils.nowUtcIso()
+                        )
+                    }
+                }
+                isProcessingPhoto = false
+                if (prepared != null) onPhotoSelected(prepared.absolutePath)
+            }
         }
     }
 
@@ -137,9 +169,27 @@ fun PhotoProofPickerCard(
 
         Spacer(Modifier.height(12.dp))
 
-        if (!photoPath.isNullOrBlank()) {
+        if (isProcessingPhoto) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(glass.glassInput)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = AuroraCyan)
+                Text(
+                    text = "Compressing & geo-tagging photo...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textPrimary
+                )
+            }
+        } else if (!photoPath.isNullOrBlank()) {
             val file = File(photoPath)
             val kbSize = (file.length() / 1024L).coerceAtLeast(1L)
+            val isPdf = file.extension.equals("pdf", ignoreCase = true)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -150,7 +200,7 @@ fun PhotoProofPickerCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (file.extension.equals("pdf", ignoreCase = true)) {
+                if (isPdf) {
                     GlassIconBadge(
                         icon = Icons.Filled.PictureAsPdf,
                         contentDescription = "PDF attached",
@@ -176,7 +226,7 @@ fun PhotoProofPickerCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${kbSize} KB · Geo-tagged locally",
+                        text = if (isPdf) "${kbSize} KB · Ready to upload" else "${kbSize} KB · Compressed & geo-tagged",
                         style = MaterialTheme.typography.labelSmall,
                         color = StatusWorkingGreen
                     )
@@ -286,6 +336,7 @@ fun CameraXCaptureDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var captureError by remember { mutableStateOf<String?>(null) }
     var isCapturing by remember { mutableStateOf(false) }
@@ -384,14 +435,18 @@ fun CameraXCaptureDialog(
                             ContextCompat.getMainExecutor(context),
                             object : ImageCapture.OnImageSavedCallback {
                                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                    TimeAndGeoUtils.writeGeoExif(
-                                        photoFile,
-                                        geoLat,
-                                        geoLng,
-                                        TimeAndGeoUtils.nowIsoInTimezone(timezone)
-                                    )
-                                    isCapturing = false
-                                    onCaptured(photoFile.absolutePath)
+                                    scope.launch {
+                                        val compressed = withContext(Dispatchers.IO) {
+                                            TimeAndGeoUtils.compressPhotoForUpload(
+                                                sourceFile = photoFile,
+                                                geoLat = geoLat,
+                                                geoLng = geoLng,
+                                                capturedIso = TimeAndGeoUtils.nowUtcIso()
+                                            )
+                                        }
+                                        isCapturing = false
+                                        onCaptured(compressed.absolutePath)
+                                    }
                                 }
 
                                 override fun onError(exception: ImageCaptureException) {

@@ -14,8 +14,15 @@ data class HealthResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class ApiErrorDetails(
+    val formErrors: List<String>? = null,
+    val fieldErrors: Map<String, List<String>>? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class ApiErrorResponse(
     val error: String? = null,
+    val details: ApiErrorDetails? = null,
     val code: String? = null,
     val distanceMeters: Double? = null,
     val allowedRadiusMeters: Double? = null,

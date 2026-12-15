@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.LocalGapEventEntity
 import com.example.data.local.QueuedEventEntity
 import com.example.data.local.QueuedLocationPointEntity
+import com.example.data.local.SecureSessionStore
 import com.example.data.model.*
+import com.example.data.network.ParsedApiError
 import com.example.data.repository.FieldTrackRepository
 import com.example.data.repository.RepoResult
 import com.example.sync.SyncSummary
@@ -14,8 +16,10 @@ import com.example.tracking.LocationTrackingService
 import com.example.tracking.TrackingRuntimeState
 import com.example.tracking.TrackingStateHolder
 import com.example.util.TimeAndGeoUtils
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 enum class AppGate {
     SPLASH,
@@ -94,27 +98,46 @@ class FieldTrackViewModel(
     val todayLocalGaps: StateFlow<List<LocalGapEventEntity>> = repository.observeTodayLocalGaps()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private var lastCustomerMine: Boolean = true
+    private var lastCustomerSearch: String? = null
+    private var bootstrapJob: Job? = null
+    private var customersLoadJob: Job? = null
+
     init {
         viewModelScope.launch {
-            repository.sessionStore.sessionExpiredEvent.collect { reason ->
-                if (reason != null) {
-                    _uiState.update {
-                        it.copy(
-                            gate = AppGate.LOGIN,
-                            user = null,
-                            today = null,
-                            feedback = FeedbackBanner("Session Expired", reason, FeedbackTone.ERROR)
-                        )
-                    }
+            repository.sessionStore.sessionExpiredEvent.collect { event ->
+                if (event != null) {
                     repository.sessionStore.consumeSessionExpiredEvent()
+                    handleSessionExpired(event.message)
                 }
             }
         }
         bootstrapSession()
     }
 
+    private fun handleSessionExpired(reason: String = SecureSessionStore.SESSION_EXPIRED_MESSAGE) {
+        bootstrapJob?.cancel()
+        customersLoadJob?.cancel()
+        LocationTrackingService.stop(repository.appContext)
+        repository.sessionStore.clearSession()
+        _uiState.value = AppUiState(
+            gate = AppGate.LOGIN,
+            deviceId = repository.sessionStore.getOrCreateDeviceId(),
+            feedback = FeedbackBanner("Session Expired", reason, FeedbackTone.ERROR)
+        )
+    }
+
+    private fun handleApiError(title: String, error: ParsedApiError, customMessage: String? = null) {
+        if (error.httpCode == 401) {
+            handleSessionExpired()
+            return
+        }
+        showFeedback(title, customMessage ?: error.message, FeedbackTone.ERROR)
+    }
+
     fun bootstrapSession() {
-        viewModelScope.launch {
+        bootstrapJob?.cancel()
+        bootstrapJob = viewModelScope.launch {
             val store = repository.sessionStore
             val token = store.getToken()
             val cachedUser = store.getUser()
@@ -124,7 +147,11 @@ class FieldTrackViewModel(
             }
             syncSessionSnapshotFromStore()
             // Refresh config online if reachable
-            repository.refreshConfig()
+            val cfgRes = repository.refreshConfig()
+            if (cfgRes is RepoResult.Error && cfgRes.error.httpCode == 401) {
+                handleSessionExpired()
+                return@launch
+            }
             syncSessionSnapshotFromStore()
             routeAfterAuth()
         }
@@ -155,6 +182,21 @@ class FieldTrackViewModel(
         _uiState.update { it.copy(gate = nextGate) }
         if (nextGate == AppGate.MAIN) {
             refreshAllHomeData()
+            syncQueuedItemsAfterLogin()
+        }
+    }
+
+    private fun syncQueuedItemsAfterLogin() {
+        viewModelScope.launch {
+            val summary = repository.syncEngine.syncAllNow()
+            if (summary.authExpired) {
+                handleSessionExpired()
+                return@launch
+            }
+            if (summary.syncedEvents > 0 || summary.syncedPoints > 0) {
+                refreshTodayAndNotifications()
+                loadCustomers(lastCustomerMine, lastCustomerSearch)
+            }
         }
     }
 
@@ -162,12 +204,20 @@ class FieldTrackViewModel(
         val currentGate = _uiState.value.gate
         if (currentGate == AppGate.MAIN || currentGate == AppGate.DEVICE_BINDING) {
             viewModelScope.launch {
-                val res = repository.refreshConfig()
-                if (res is RepoResult.Success) {
-                    syncSessionSnapshotFromStore()
-                    if (currentGate == AppGate.DEVICE_BINDING && _uiState.value.user?.deviceSetupStatus == "active") {
-                        routeAfterAuth()
+                when (val res = repository.refreshConfig()) {
+                    is RepoResult.Success -> {
+                        syncSessionSnapshotFromStore()
+                        if (currentGate == AppGate.DEVICE_BINDING && _uiState.value.user?.deviceSetupStatus == "active") {
+                            routeAfterAuth()
+                        }
                     }
+                    is RepoResult.Error -> {
+                        if (res.error.httpCode == 401) {
+                            handleSessionExpired()
+                            return@launch
+                        }
+                    }
+                    is RepoResult.Queued -> Unit
                 }
                 if (_uiState.value.gate == AppGate.MAIN) {
                     refreshTodayAndNotifications()
@@ -266,16 +316,20 @@ class FieldTrackViewModel(
                     routeAfterAuth()
                 }
                 is RepoResult.Error -> {
-                    syncSessionSnapshotFromStore()
-                    _uiState.update {
-                        it.copy(
-                            isBusy = false,
-                            feedback = FeedbackBanner(
-                                if (res.error.httpCode == 409) "Approval Required" else "Device Binding Failed",
-                                res.error.message,
-                                FeedbackTone.ERROR
+                    if (res.error.httpCode == 401 && repository.sessionStore.getToken().isNullOrBlank()) {
+                        handleSessionExpired()
+                    } else {
+                        syncSessionSnapshotFromStore()
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                feedback = FeedbackBanner(
+                                    if (res.error.httpCode == 409) "Approval Required" else "Device Binding Failed",
+                                    res.error.message,
+                                    FeedbackTone.ERROR
+                                )
                             )
-                        )
+                        }
                     }
                 }
                 is RepoResult.Queued -> _uiState.update { it.copy(isBusy = false) }
@@ -299,7 +353,7 @@ class FieldTrackViewModel(
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Status Check Failed", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Status Check Failed", res.error)
                 }
                 is RepoResult.Queued -> _uiState.update { it.copy(isBusy = false) }
             }
@@ -310,18 +364,54 @@ class FieldTrackViewModel(
         repository.sessionStore.setPermissionsOnboardingDone(true)
         _uiState.update { it.copy(gate = AppGate.MAIN) }
         refreshAllHomeData()
+        syncQueuedItemsAfterLogin()
     }
 
     fun logout(context: android.content.Context) {
+        if (repository.sessionStore.getToken().isNullOrBlank()) {
+            handleSessionExpired()
+            return
+        }
         val today = _uiState.value.today
         val localShiftActive = repository.sessionStore.getActiveShiftDate() ==
             TimeAndGeoUtils.todayDateKey(repository.sessionStore.getTimezone())
         if (today?.isActivelyClockedIn == true || localShiftActive) {
-            showFeedback(
-                "Clock OUT First",
-                "Logout is blocked while you are clocked IN. Hold the OUT button to end your shift first.",
-                FeedbackTone.ERROR
-            )
+            // Verify token is still valid so an expired session never traps the user on Logout
+            viewModelScope.launch {
+                _uiState.update { it.copy(isBusy = true) }
+                when (val check = repository.getMeToday()) {
+                    is RepoResult.Error -> {
+                        _uiState.update { it.copy(isBusy = false) }
+                        if (check.error.httpCode == 401) {
+                            handleSessionExpired()
+                        } else {
+                            showFeedback(
+                                "Clock OUT First",
+                                "Logout is blocked while you are clocked IN. Hold the OUT button to end your shift first.",
+                                FeedbackTone.ERROR
+                            )
+                        }
+                    }
+                    is RepoResult.Success -> {
+                        _uiState.update { it.copy(isBusy = false, today = check.data) }
+                        if (check.data.isActivelyClockedIn) {
+                            showFeedback(
+                                "Clock OUT First",
+                                "Logout is blocked while you are clocked IN. Hold the OUT button to end your shift first.",
+                                FeedbackTone.ERROR
+                            )
+                        } else {
+                            LocationTrackingService.stop(context)
+                            repository.sessionStore.clearSession()
+                            _uiState.value = AppUiState(
+                                gate = AppGate.LOGIN,
+                                deviceId = repository.sessionStore.getOrCreateDeviceId()
+                            )
+                        }
+                    }
+                    is RepoResult.Queued -> _uiState.update { it.copy(isBusy = false) }
+                }
+            }
             return
         }
         LocationTrackingService.stop(context)
@@ -338,7 +428,7 @@ class FieldTrackViewModel(
         viewModelScope.launch {
             refreshTodayAndNotifications()
             loadTasks()
-            loadCustomers(mine = true)
+            loadCustomers(mine = lastCustomerMine, search = lastCustomerSearch)
             if (_uiState.value.user?.isManagerOrAdmin == true) {
                 loadTeamRoster()
             }
@@ -349,13 +439,25 @@ class FieldTrackViewModel(
         viewModelScope.launch {
             when (val todayRes = repository.getMeToday()) {
                 is RepoResult.Success -> _uiState.update { it.copy(today = todayRes.data) }
-                else -> Unit
+                is RepoResult.Error -> {
+                    if (todayRes.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                }
+                is RepoResult.Queued -> Unit
             }
             when (val notifRes = repository.getNotifications()) {
                 is RepoResult.Success -> _uiState.update {
                     it.copy(notifications = notifRes.data.data, unreadNotifications = notifRes.data.unreadCount)
                 }
-                else -> Unit
+                is RepoResult.Error -> {
+                    if (notifRes.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                }
+                is RepoResult.Queued -> Unit
             }
         }
     }
@@ -363,6 +465,10 @@ class FieldTrackViewModel(
     fun triggerManualSync() {
         viewModelScope.launch {
             val summary = repository.syncEngine.syncAllNow()
+            if (summary.authExpired || repository.sessionStore.getToken().isNullOrBlank()) {
+                handleSessionExpired()
+                return@launch
+            }
             val detail = buildString {
                 if (summary.syncedPoints > 0) append("${summary.syncedPoints} points synced. ")
                 if (summary.duplicatePoints > 0) append("${summary.duplicatePoints} duplicates skipped. ")
@@ -376,6 +482,7 @@ class FieldTrackViewModel(
                 if (summary.failedEvents > 0) FeedbackTone.ERROR else FeedbackTone.SUCCESS
             )
             refreshTodayAndNotifications()
+            loadCustomers(lastCustomerMine, lastCustomerSearch)
         }
     }
 
@@ -411,7 +518,7 @@ class FieldTrackViewModel(
                     } else {
                         res.error.message
                     }
-                    showFeedback("Cannot Clock IN", detail, FeedbackTone.ERROR)
+                    handleApiError("Cannot Clock IN", res.error, detail)
                 }
             }
         }
@@ -434,7 +541,7 @@ class FieldTrackViewModel(
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Cannot Clock OUT", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Cannot Clock OUT", res.error)
                 }
             }
         }
@@ -486,7 +593,7 @@ class FieldTrackViewModel(
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Check-In Failed", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Check-In Failed", res.error)
                 }
             }
         }
@@ -517,7 +624,7 @@ class FieldTrackViewModel(
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Check-Out Failed", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Check-Out Failed", res.error)
                 }
             }
         }
@@ -529,7 +636,8 @@ class FieldTrackViewModel(
         viewModelScope.launch {
             when (val res = repository.getTasks()) {
                 is RepoResult.Success -> _uiState.update { it.copy(tasks = res.data.data) }
-                else -> Unit
+                is RepoResult.Error -> if (res.error.httpCode == 401) handleSessionExpired()
+                is RepoResult.Queued -> Unit
             }
         }
     }
@@ -551,7 +659,7 @@ class FieldTrackViewModel(
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Task Error", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Task Error", res.error)
                 }
             }
         }
@@ -565,7 +673,7 @@ class FieldTrackViewModel(
                     loadTasks()
                 }
                 is RepoResult.Queued -> showFeedback("Queued Offline", res.message, FeedbackTone.QUEUED)
-                is RepoResult.Error -> showFeedback("Error", res.error.message, FeedbackTone.ERROR)
+                is RepoResult.Error -> handleApiError("Error", res.error)
             }
         }
     }
@@ -593,7 +701,7 @@ class FieldTrackViewModel(
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Task Complete Failed", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Task Complete Failed", res.error)
                 }
             }
         }
@@ -601,15 +709,81 @@ class FieldTrackViewModel(
 
     // --- Phase 2: Customers & Locations ---
 
-    fun loadCustomers(mine: Boolean = true, search: String? = null) {
-        viewModelScope.launch {
+    fun loadCustomers(mine: Boolean = lastCustomerMine, search: String? = lastCustomerSearch) {
+        lastCustomerMine = mine
+        lastCustomerSearch = search
+        customersLoadJob?.cancel()
+        customersLoadJob = viewModelScope.launch {
             when (val res = repository.getCustomers(mine = mine, search = search)) {
-                is RepoResult.Success -> _uiState.update { it.copy(customers = res.data.data) }
-                else -> Unit
+                is RepoResult.Success -> _uiState.update { state ->
+                    val serverList = res.data.data
+                    val localQueued = state.customers.filter { q ->
+                        q.status == "queued" && serverList.none { s ->
+                            s.name.equals(q.name, ignoreCase = true) && s.phone == q.phone
+                        }
+                    }
+                    state.copy(customers = localQueued + serverList)
+                }
+                is RepoResult.Error -> {
+                    if (res.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                }
+                is RepoResult.Queued -> Unit
             }
             when (val locRes = repository.getLocations()) {
                 is RepoResult.Success -> _uiState.update { it.copy(locations = locRes.data.data) }
-                else -> Unit
+                is RepoResult.Error -> {
+                    if (locRes.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                }
+                is RepoResult.Queued -> Unit
+            }
+        }
+    }
+
+    fun claimCustomer(customer: CustomerDoc) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            when (val res = repository.claimCustomer(customer.id)) {
+                is RepoResult.Success -> {
+                    val claimed = res.data.customer
+                    _uiState.update { state ->
+                        val updatedList = state.customers.map { item ->
+                            if (item.id == claimed.id) claimed else item
+                        }.let { list ->
+                            if (list.any { it.id == claimed.id }) list else listOf(claimed) + list
+                        }
+                        state.copy(
+                            isBusy = false,
+                            customers = updatedList,
+                            feedback = FeedbackBanner(
+                                "Customer Claimed",
+                                "${claimed.name} is now assigned to you.",
+                                FeedbackTone.SUCCESS
+                            )
+                        )
+                    }
+                    loadCustomers(mine = lastCustomerMine, search = lastCustomerSearch)
+                }
+                is RepoResult.Error -> {
+                    _uiState.update { it.copy(isBusy = false) }
+                    if (res.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                    if (res.error.httpCode == 409 || res.error.httpCode == 400) {
+                        val msg = res.error.message.ifBlank { "This customer was already claimed by another user." }
+                        showFeedback("Already Claimed", msg, FeedbackTone.ERROR)
+                        loadCustomers(mine = lastCustomerMine, search = lastCustomerSearch)
+                    } else {
+                        handleApiError("Claim Failed", res.error)
+                    }
+                }
+                is RepoResult.Queued -> _uiState.update { it.copy(isBusy = false) }
             }
         }
     }
@@ -619,7 +793,7 @@ class FieldTrackViewModel(
             _uiState.update { it.copy(selectedCustomerHistory = null) }
             when (val res = repository.getCustomerHistory(customerId)) {
                 is RepoResult.Success -> _uiState.update { it.copy(selectedCustomerHistory = res.data) }
-                is RepoResult.Error -> showFeedback("History Error", res.error.message, FeedbackTone.ERROR)
+                is RepoResult.Error -> handleApiError("History Error", res.error)
                 is RepoResult.Queued -> Unit
             }
         }
@@ -634,19 +808,42 @@ class FieldTrackViewModel(
             _uiState.update { it.copy(isBusy = true) }
             when (val res = repository.createCustomer(req)) {
                 is RepoResult.Success -> {
-                    _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Customer Added", res.data.customer.name, FeedbackTone.SUCCESS)
-                    loadCustomers(mine = true)
+                    val created = res.data.customer
+                    _uiState.update { state ->
+                        val deduped = listOf(created) + state.customers.filterNot { it.id == created.id }
+                        state.copy(
+                            isBusy = false,
+                            customers = deduped,
+                            feedback = FeedbackBanner("Customer Added", created.name, FeedbackTone.SUCCESS)
+                        )
+                    }
                     onDone()
+                    loadCustomers(mine = lastCustomerMine, search = lastCustomerSearch)
                 }
                 is RepoResult.Queued -> {
-                    _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Queued Offline", res.message, FeedbackTone.QUEUED)
+                    val queuedPreview = CustomerDoc(
+                        id = "queued-${UUID.randomUUID()}",
+                        name = req.name.trim(),
+                        code = "QUEUED",
+                        contactPerson = req.contactPerson.trim(),
+                        phone = req.phone.trim(),
+                        address = req.address.trim(),
+                        notes = req.notes.trim(),
+                        assignedTo = _uiState.value.user?.id,
+                        status = "queued"
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            customers = listOf(queuedPreview) + state.customers,
+                            feedback = FeedbackBanner("Queued Offline", res.message, FeedbackTone.QUEUED)
+                        )
+                    }
                     onDone()
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Add Customer Failed", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Add Customer Failed", res.error)
                 }
             }
         }
@@ -660,11 +857,18 @@ class FieldTrackViewModel(
                 is RepoResult.Success -> _uiState.update {
                     it.copy(leaveBalances = bal.data.data, leaveTypes = bal.data.leaveTypes)
                 }
-                else -> Unit
+                is RepoResult.Error -> {
+                    if (bal.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                }
+                is RepoResult.Queued -> Unit
             }
             when (val reqs = repository.getMyLeaveRequests()) {
                 is RepoResult.Success -> _uiState.update { it.copy(leaveRequests = reqs.data.data) }
-                else -> Unit
+                is RepoResult.Error -> if (reqs.error.httpCode == 401) handleSessionExpired()
+                is RepoResult.Queued -> Unit
             }
         }
     }
@@ -706,7 +910,7 @@ class FieldTrackViewModel(
                     } else {
                         res.error.message
                     }
-                    showFeedback("Leave Rejected", detail, FeedbackTone.ERROR)
+                    handleApiError("Leave Rejected", res.error, detail)
                 }
             }
         }
@@ -720,7 +924,7 @@ class FieldTrackViewModel(
                     loadLeaveData()
                 }
                 is RepoResult.Queued -> showFeedback("Queued Offline", res.message, FeedbackTone.QUEUED)
-                is RepoResult.Error -> showFeedback("Cancel Failed", res.error.message, FeedbackTone.ERROR)
+                is RepoResult.Error -> handleApiError("Cancel Failed", res.error)
             }
         }
     }
@@ -731,11 +935,18 @@ class FieldTrackViewModel(
         viewModelScope.launch {
             when (val rates = repository.getReimbursementRates()) {
                 is RepoResult.Success -> _uiState.update { it.copy(reimbursementRates = rates.data) }
-                else -> Unit
+                is RepoResult.Error -> {
+                    if (rates.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                }
+                is RepoResult.Queued -> Unit
             }
             when (val mine = repository.getMyReimbursements()) {
                 is RepoResult.Success -> _uiState.update { it.copy(reimbursements = mine.data.data) }
-                else -> Unit
+                is RepoResult.Error -> if (mine.error.httpCode == 401) handleSessionExpired()
+                is RepoResult.Queued -> Unit
             }
         }
     }
@@ -777,7 +988,7 @@ class FieldTrackViewModel(
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Claim Failed", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Claim Failed", res.error)
                 }
             }
         }
@@ -789,11 +1000,18 @@ class FieldTrackViewModel(
         viewModelScope.launch {
             when (val list = repository.getForms()) {
                 is RepoResult.Success -> _uiState.update { it.copy(forms = list.data.data) }
-                else -> Unit
+                is RepoResult.Error -> {
+                    if (list.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                }
+                is RepoResult.Queued -> Unit
             }
             when (val subs = repository.getMyFormSubmissions()) {
                 is RepoResult.Success -> _uiState.update { it.copy(formSubmissions = subs.data.data) }
-                else -> Unit
+                is RepoResult.Error -> if (subs.error.httpCode == 401) handleSessionExpired()
+                is RepoResult.Queued -> Unit
             }
         }
     }
@@ -825,7 +1043,7 @@ class FieldTrackViewModel(
                     if (res.error.missingFields.isNotEmpty()) {
                         onMissingFields(res.error.missingFields)
                     }
-                    showFeedback("Form Error", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Form Error", res.error)
                 }
             }
         }
@@ -835,14 +1053,26 @@ class FieldTrackViewModel(
 
     fun markNotificationRead(id: String) {
         viewModelScope.launch {
-            repository.markNotificationRead(id)
+            when (val res = repository.markNotificationRead(id)) {
+                is RepoResult.Error -> if (res.error.httpCode == 401) {
+                    handleSessionExpired()
+                    return@launch
+                }
+                else -> Unit
+            }
             refreshTodayAndNotifications()
         }
     }
 
     fun markAllNotificationsRead() {
         viewModelScope.launch {
-            repository.markAllNotificationsRead()
+            when (val res = repository.markAllNotificationsRead()) {
+                is RepoResult.Error -> if (res.error.httpCode == 401) {
+                    handleSessionExpired()
+                    return@launch
+                }
+                else -> Unit
+            }
             refreshTodayAndNotifications()
         }
     }
@@ -860,7 +1090,7 @@ class FieldTrackViewModel(
                 }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Password Error", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Password Error", res.error)
                 }
                 is RepoResult.Queued -> _uiState.update { it.copy(isBusy = false) }
             }
@@ -874,13 +1104,19 @@ class FieldTrackViewModel(
         viewModelScope.launch {
             when (val dash = repository.getManagerDashboard(date)) {
                 is RepoResult.Success -> _uiState.update { it.copy(managerDashboard = dash.data) }
-                else -> Unit
+                is RepoResult.Error -> {
+                    if (dash.error.httpCode == 401) {
+                        handleSessionExpired()
+                        return@launch
+                    }
+                }
+                is RepoResult.Queued -> Unit
             }
             when (val roster = repository.getTeamRoster(date, search)) {
                 is RepoResult.Success -> _uiState.update {
                     it.copy(teamRoster = roster.data.data, teamCounts = roster.data.counts)
                 }
-                is RepoResult.Error -> showFeedback("Team Load Error", roster.error.message, FeedbackTone.ERROR)
+                is RepoResult.Error -> handleApiError("Team Load Error", roster.error)
                 is RepoResult.Queued -> Unit
             }
         }
@@ -893,7 +1129,7 @@ class FieldTrackViewModel(
                 is RepoResult.Success -> _uiState.update { it.copy(isBusy = false, selectedEmployeeDay = res.data) }
                 is RepoResult.Error -> {
                     _uiState.update { it.copy(isBusy = false) }
-                    showFeedback("Employee Detail Error", res.error.message, FeedbackTone.ERROR)
+                    handleApiError("Employee Detail Error", res.error)
                 }
                 is RepoResult.Queued -> _uiState.update { it.copy(isBusy = false) }
             }
@@ -916,7 +1152,7 @@ class FieldTrackViewModel(
                     )
                     loadEmployeeDay(employeeId)
                 }
-                is RepoResult.Error -> showFeedback("Action Failed", res.error.message, FeedbackTone.ERROR)
+                is RepoResult.Error -> handleApiError("Action Failed", res.error)
                 is RepoResult.Queued -> Unit
             }
         }

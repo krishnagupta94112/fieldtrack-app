@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
@@ -15,6 +18,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import com.example.data.model.UserConfig
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
@@ -38,9 +42,14 @@ object TimeAndGeoUtils {
         }.getOrElse { ZoneId.of("Asia/Kolkata") }
     }
 
-    fun nowIsoInTimezone(timezone: String?): String {
-        return ZonedDateTime.now(zoneOrDefault(timezone)).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-    }
+    /**
+     * Canonical API timestamp format for all backend payloads (attendance IN/OUT, visits,
+     * location batches, sync metadata): strict ISO-8601 UTC with trailing 'Z'.
+     * Local shift date keys and UI time display still use [zoneOrDefault] separately.
+     */
+    fun nowUtcIso(): String = Instant.now().toString()
+
+    fun nowIsoInTimezone(@Suppress("UNUSED_PARAMETER") timezone: String?): String = nowUtcIso()
 
     fun todayDateKey(timezone: String?): String {
         return LocalDate.now(zoneOrDefault(timezone)).format(DATE_FORMATTER)
@@ -212,6 +221,174 @@ object TimeAndGeoUtils {
             }
             if (dest.exists() && dest.length() > 0L) dest else null
         }.getOrNull()
+    }
+
+    const val DEFAULT_PHOTO_MAX_DIMENSION_PX = 1280
+    const val DEFAULT_PHOTO_MAX_BYTES = 300L * 1024L
+
+    /**
+     * Resizes and JPEG-compresses any photo proof to <= [maxBytes] (default 300 KB) with
+     * max dimension [maxDimensionPx] (default 1280 px), while preserving EXIF orientation
+     * and GPS geo-tag metadata (either newly passed [geoLat]/[geoLng] or existing EXIF GPS).
+     * Non-image files (e.g. PDFs) and already-small PNG signature files are left untouched.
+     */
+    fun compressPhotoForUpload(
+        sourceFile: File,
+        geoLat: Double? = null,
+        geoLng: Double? = null,
+        capturedIso: String? = null,
+        maxDimensionPx: Int = DEFAULT_PHOTO_MAX_DIMENSION_PX,
+        maxBytes: Long = DEFAULT_PHOTO_MAX_BYTES
+    ): File {
+        if (!sourceFile.exists() || !sourceFile.isFile) return sourceFile
+        val ext = sourceFile.extension.lowercase()
+        if (ext == "pdf") return sourceFile
+        if (ext == "png" && sourceFile.name.startsWith("sig-") && sourceFile.length() <= maxBytes) {
+            return sourceFile
+        }
+
+        // Preserve existing EXIF orientation, GPS coordinates, and FieldTrack GeoTag comment
+        var orientation = ExifInterface.ORIENTATION_NORMAL
+        var existingLat: Double? = null
+        var existingLng: Double? = null
+        var existingComment: String? = null
+        runCatching {
+            val exif = ExifInterface(sourceFile.absolutePath)
+            orientation = exif.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+            exif.latLong?.let { coords ->
+                existingLat = coords[0]
+                existingLng = coords[1]
+            }
+            existingComment = exif.getAttribute(ExifInterface.TAG_USER_COMMENT)
+        }
+
+        val effectiveLat = geoLat ?: existingLat
+        val effectiveLng = geoLng ?: existingLng
+        val effectiveIso = capturedIso?.takeIf { it.isNotBlank() } ?: nowUtcIso()
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0) {
+            if (effectiveLat != null && effectiveLng != null) {
+                writeGeoExif(sourceFile, effectiveLat, effectiveLng, effectiveIso)
+            }
+            return sourceFile
+        }
+
+        val needsExifWrite = effectiveLat != null && effectiveLng != null
+        val sizeThreshold = if (needsExifWrite) (maxBytes - 4096L).coerceAtLeast(32L * 1024L) else maxBytes
+        val alreadySmallJpeg = (ext == "jpg" || ext == "jpeg") &&
+            maxOf(rawW, rawH) <= maxDimensionPx &&
+            sourceFile.length() <= sizeThreshold &&
+            orientation == ExifInterface.ORIENTATION_NORMAL
+        if (alreadySmallJpeg) {
+            if (needsExifWrite) {
+                writeGeoExif(sourceFile, effectiveLat, effectiveLng, effectiveIso)
+            }
+            return sourceFile
+        }
+
+        var sampleSize = 1
+        while ((rawW / (sampleSize * 2)) >= maxDimensionPx && (rawH / (sampleSize * 2)) >= maxDimensionPx) {
+            sampleSize *= 2
+        }
+
+        val decoded = BitmapFactory.decodeFile(
+            sourceFile.absolutePath,
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        ) ?: return sourceFile
+
+        val upright = applyExifOrientation(decoded, orientation)
+        var working = scaleToMaxDimension(upright, maxDimensionPx)
+        if (upright !== decoded) decoded.recycle()
+
+        // Reserve 4 KB headroom so writing GPS EXIF tags keeps final size strictly <= maxBytes
+        val jpegBudget = (maxBytes - 4096L).coerceAtLeast(32L * 1024L)
+        var bestBytes = compressBitmapToBudget(working, jpegBudget, intArrayOf(80, 74, 68, 60, 52, 44, 36))
+
+        // Secondary dimension step-down for extremely high-detail photos that still exceed budget
+        val fallbackDims = intArrayOf(960, 768, 640)
+        for (dim in fallbackDims) {
+            if (bestBytes.size <= jpegBudget) break
+            if (maxOf(working.width, working.height) <= dim) continue
+            val smaller = scaleToMaxDimension(working, dim)
+            if (smaller !== working) working.recycle()
+            working = smaller
+            bestBytes = compressBitmapToBudget(working, jpegBudget, intArrayOf(72, 62, 52, 42, 34))
+        }
+        working.recycle()
+
+        val targetFile = if (ext == "jpg" || ext == "jpeg") {
+            sourceFile
+        } else {
+            File(sourceFile.parentFile, "${sourceFile.nameWithoutExtension}.jpg")
+        }
+
+        val tempFile = File(targetFile.parentFile, ".tmp-${UUID.randomUUID().toString().take(8)}.jpg")
+        return runCatching {
+            FileOutputStream(tempFile).use { it.write(bestBytes) }
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            if (targetFile.absolutePath != sourceFile.absolutePath && sourceFile.exists()) {
+                sourceFile.delete()
+            }
+            if (effectiveLat != null && effectiveLng != null) {
+                writeGeoExif(targetFile, effectiveLat, effectiveLng, effectiveIso)
+            } else if (!existingComment.isNullOrBlank()) {
+                runCatching {
+                    val exif = ExifInterface(targetFile.absolutePath)
+                    exif.setAttribute(ExifInterface.TAG_USER_COMMENT, existingComment)
+                    exif.saveAttributes()
+                }
+            }
+            targetFile
+        }.getOrElse {
+            tempFile.delete()
+            sourceFile
+        }
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val degrees = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> return bitmap
+        }
+        val matrix = Matrix().apply { postRotate(degrees) }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    private fun scaleToMaxDimension(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        if (maxSide <= maxDim) return bitmap
+        val ratio = maxDim.toFloat() / maxSide.toFloat()
+        val targetW = (bitmap.width * ratio).roundToInt().coerceAtLeast(1)
+        val targetH = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+    }
+
+    private fun compressBitmapToBudget(bitmap: Bitmap, budgetBytes: Long, qualities: IntArray): ByteArray {
+        val baos = ByteArrayOutputStream()
+        var last = ByteArray(0)
+        for (q in qualities) {
+            baos.reset()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, q, baos)
+            last = baos.toByteArray()
+            if (last.size <= budgetBytes) return last
+        }
+        return last
     }
 
     fun writeGeoExif(file: File, lat: Double?, lng: Double?, capturedIso: String) {

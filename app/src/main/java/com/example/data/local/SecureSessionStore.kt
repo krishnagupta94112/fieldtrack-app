@@ -18,10 +18,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.KeyStore
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+data class SessionExpiredEvent(
+    val id: Long,
+    val message: String
+)
 
 /**
  * Hardware-backed Android Keystore (AES-256-GCM) encrypted storage for the JWT token
@@ -49,8 +55,9 @@ class SecureSessionStore(context: Context) {
     private val _baseUrl = MutableStateFlow(loadNormalizedBaseUrl())
     val baseUrl: StateFlow<String> = _baseUrl.asStateFlow()
 
-    private val _sessionExpiredEvent = MutableStateFlow<String?>(null)
-    val sessionExpiredEvent: StateFlow<String?> = _sessionExpiredEvent.asStateFlow()
+    private val sessionExpiryCounter = AtomicLong(0L)
+    private val _sessionExpiredEvent = MutableStateFlow<SessionExpiredEvent?>(null)
+    val sessionExpiredEvent: StateFlow<SessionExpiredEvent?> = _sessionExpiredEvent.asStateFlow()
 
     fun getToken(): String? {
         val raw = prefs.getString(KEY_JWT_ENCRYPTED, null) ?: return null
@@ -75,7 +82,10 @@ class SecureSessionStore(context: Context) {
             .remove(KEY_ACTIVE_VISIT_ID)
             .apply()
         if (reason != null) {
-            _sessionExpiredEvent.value = reason
+            _sessionExpiredEvent.value = SessionExpiredEvent(
+                id = sessionExpiryCounter.incrementAndGet(),
+                message = reason
+            )
         }
     }
 
@@ -212,7 +222,9 @@ class SecureSessionStore(context: Context) {
 
     private fun loadNormalizedBaseUrl(): String {
         val override = prefs.getString(KEY_BASE_URL_OVERRIDE, null)
-        return normalizeUrl(override) ?: normalizeUrl(BuildConfig.API_BASE_URL) ?: "http://10.0.2.2:3000"
+        return normalizeUrl(override)
+            ?: normalizeUrl(BuildConfig.API_BASE_URL)
+            ?: "https://fieldtrack-admin-backend.onrender.com"
     }
 
     private fun normalizeUrl(raw: String?): String? {
@@ -272,6 +284,7 @@ class SecureSessionStore(context: Context) {
     }
 
     companion object {
+        const val SESSION_EXPIRED_MESSAGE = "Session expired, please log in again"
         private const val PREFS_NAME = "fieldtrack_secure_prefs"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "fieldtrack_jwt_aes_key"

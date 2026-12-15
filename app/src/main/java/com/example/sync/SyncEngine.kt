@@ -20,7 +20,8 @@ data class SyncSummary(
     val syncedEvents: Int = 0,
     val failedEvents: Int = 0,
     val lastSyncTimeIso: String? = null,
-    val lastMessage: String? = null
+    val lastMessage: String? = null,
+    val authExpired: Boolean = false
 )
 
 class SyncEngine(
@@ -41,18 +42,20 @@ class SyncEngine(
     val lastSyncSummary: StateFlow<SyncSummary> = _lastSyncSummary.asStateFlow()
 
     fun scheduleBackgroundSync() {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            UNIQUE_SYNC_WORK,
-            ExistingWorkPolicy.KEEP,
-            request
-        )
+        runCatching {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val request = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_SYNC_WORK,
+                ExistingWorkPolicy.KEEP,
+                request
+            )
+        }
     }
 
     /**
@@ -90,6 +93,14 @@ class SyncEngine(
                         db.queuedEventDao().markError(event.id, QueuedEventEntity.STATUS_FAILED, outcome.reason)
                         failedEvents++
                         message = outcome.reason
+                    }
+                    EventOutcome.AuthExpired -> {
+                        // Keep queued event STATUS_PENDING in Room so it syncs after re-login
+                        return finalizeSummary(
+                            syncedPoints, duplicatePoints, syncedEvents, failedEvents,
+                            SecureSessionStore.SESSION_EXPIRED_MESSAGE,
+                            authExpired = true
+                        )
                     }
                     is EventOutcome.RetryableFailure -> {
                         db.queuedEventDao().markError(event.id, QueuedEventEntity.STATUS_PENDING, outcome.reason)
@@ -138,6 +149,13 @@ class SyncEngine(
                         message = "Points queued until attendance IN is active on server"
                         break
                     }
+                } else if (response.code() == 401) {
+                    // Keep location points queued (synced = 0) so they upload after fresh login
+                    return finalizeSummary(
+                        syncedPoints, duplicatePoints, syncedEvents, failedEvents,
+                        SecureSessionStore.SESSION_EXPIRED_MESSAGE,
+                        authExpired = true
+                    )
                 } else {
                     val err = apiFactory.parseError(response)
                     message = err.message
@@ -157,6 +175,14 @@ class SyncEngine(
                         db.queuedEventDao().markError(event.id, QueuedEventEntity.STATUS_FAILED, outcome.reason)
                         failedEvents++
                         message = outcome.reason
+                    }
+                    EventOutcome.AuthExpired -> {
+                        // Keep queued event STATUS_PENDING in Room so it syncs after fresh login
+                        return finalizeSummary(
+                            syncedPoints, duplicatePoints, syncedEvents, failedEvents,
+                            SecureSessionStore.SESSION_EXPIRED_MESSAGE,
+                            authExpired = true
+                        )
                     }
                     is EventOutcome.RetryableFailure -> {
                         db.queuedEventDao().markError(event.id, QueuedEventEntity.STATUS_PENDING, outcome.reason)
@@ -181,7 +207,8 @@ class SyncEngine(
         duplicatePoints: Int,
         syncedEvents: Int,
         failedEvents: Int,
-        message: String?
+        message: String?,
+        authExpired: Boolean = false
     ): SyncSummary {
         val summary = SyncSummary(
             syncedPoints = syncedPoints,
@@ -189,7 +216,8 @@ class SyncEngine(
             syncedEvents = syncedEvents,
             failedEvents = failedEvents,
             lastSyncTimeIso = com.example.util.TimeAndGeoUtils.nowIsoInTimezone(sessionStore.getTimezone()),
-            lastMessage = message
+            lastMessage = message,
+            authExpired = authExpired
         )
         _lastSyncSummary.value = summary
         return summary
@@ -197,6 +225,7 @@ class SyncEngine(
 
     private sealed class EventOutcome {
         data object Succeeded : EventOutcome()
+        data object AuthExpired : EventOutcome()
         data class RetryableFailure(val reason: String) : EventOutcome()
         data class PermanentFailure(val reason: String) : EventOutcome()
     }
@@ -287,7 +316,7 @@ class SyncEngine(
                         // Already IN / already checked out / already completed on server -> safe to clear duplicate
                         EventOutcome.Succeeded
                     }
-                    401 -> EventOutcome.RetryableFailure(err.message)
+                    401 -> EventOutcome.AuthExpired
                     in 500..599, 429 -> EventOutcome.RetryableFailure(err.message)
                     else -> EventOutcome.PermanentFailure(err.message)
                 }

@@ -76,8 +76,15 @@ class ExampleRobolectricTest {
         assertTrue(devId.startsWith("AND-"))
         assertEquals(devId, store.getOrCreateDeviceId())
 
+        store.setBaseUrlOverride(null)
+        assertEquals("https://fieldtrack-admin-backend.onrender.com", BuildConfig.API_BASE_URL)
+        assertEquals("https://fieldtrack-admin-backend.onrender.com", store.getActiveBaseUrl())
+
         store.setBaseUrlOverride("http://192.168.1.42:3000/")
         assertEquals("http://192.168.1.42:3000", store.getActiveBaseUrl())
+
+        store.setBaseUrlOverride(null)
+        assertEquals("https://fieldtrack-admin-backend.onrender.com", store.getActiveBaseUrl())
 
         store.clearSession()
         assertNull(store.getToken())

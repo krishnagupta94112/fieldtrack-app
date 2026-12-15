@@ -90,6 +90,9 @@ interface FieldTrackApi {
     @POST("api/mobile/customers")
     suspend fun createMobileCustomer(@Body body: CreateCustomerRequest): Response<CustomerResponse>
 
+    @POST("api/mobile/customers/{id}/claim")
+    suspend fun claimMobileCustomer(@Path("id") customerId: String): Response<CustomerResponse>
+
     @GET("api/mobile/customers/{id}/history")
     suspend fun getMobileCustomerHistory(@Path("id") customerId: String): Response<CustomerHistoryResponse>
 

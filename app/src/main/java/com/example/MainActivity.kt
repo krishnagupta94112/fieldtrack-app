@@ -335,7 +335,10 @@ private fun MainAppShell(
                                 showCheckInModal = true
                             },
                             onCreateCustomer = vm::createCustomer,
-                            userName = uiState.user?.name ?: "FT"
+                            userName = uiState.user?.name ?: "FT",
+                            feedback = uiState.feedback,
+                            onDismissFeedback = vm::dismissFeedback,
+                            onClaimCustomer = vm::claimCustomer
                         )
 
                         MainTab.MORE -> when (moreSub) {
@@ -459,6 +462,8 @@ private fun MainAppShell(
             timezone = uiState.timezone,
             photoProofEnabled = switches.photoProof,
             isBusy = uiState.isBusy,
+            errorBanner = uiState.feedback,
+            onDismissError = vm::dismissFeedback,
             onSubmit = { name, custId, eventType, people, notes, reqApp, photo ->
                 vm.checkInVisit(
                     customerName = name,
@@ -488,6 +493,8 @@ private fun MainAppShell(
             timezone = uiState.timezone,
             photoProofEnabled = switches.photoProof,
             isBusy = uiState.isBusy,
+            errorBanner = uiState.feedback,
+            onDismissError = vm::dismissFeedback,
             onSubmit = { eventType, people, notes, photo ->
                 vm.checkOutVisit(visit.id, eventType, people, notes, photo) {
                     checkOutVisit = null

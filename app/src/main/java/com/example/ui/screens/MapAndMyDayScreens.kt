@@ -45,6 +45,8 @@ import com.example.data.model.*
 import com.example.tracking.TrackingRuntimeState
 import com.example.ui.components.*
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.FeedbackBanner
+import com.example.ui.viewmodel.FeedbackTone
 import com.example.util.TimeAndGeoUtils
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -691,6 +693,8 @@ fun VisitCheckInModal(
     timezone: String,
     photoProofEnabled: Boolean,
     isBusy: Boolean,
+    errorBanner: FeedbackBanner? = null,
+    onDismissError: () -> Unit = {},
     onSubmit: (
         customerName: String,
         customerId: String?,
@@ -731,6 +735,18 @@ fun VisitCheckInModal(
                     onBack = onDismiss,
                     backTag = "visit_checkin_back_button"
                 )
+
+                if (errorBanner != null && errorBanner.tone == FeedbackTone.ERROR) {
+                    BannerAlertCard(
+                        title = errorBanner.title,
+                        body = errorBanner.message,
+                        color = StatusDangerRed,
+                        icon = Icons.Filled.ErrorOutline,
+                        modifier = Modifier.testTag("visit_checkin_error_banner"),
+                        actionLabel = "Dismiss",
+                        onAction = onDismissError
+                    )
+                }
 
                 VisitModeSegmentHeader(
                     isCheckOut = false,
@@ -861,6 +877,8 @@ fun VisitCheckOutModal(
     timezone: String,
     photoProofEnabled: Boolean,
     isBusy: Boolean,
+    errorBanner: FeedbackBanner? = null,
+    onDismissError: () -> Unit = {},
     onSubmit: (eventType: String, peopleMet: Int, notes: String, photoPath: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -890,6 +908,18 @@ fun VisitCheckOutModal(
                     onBack = onDismiss,
                     backTag = "visit_checkout_back_button"
                 )
+
+                if (errorBanner != null && errorBanner.tone == FeedbackTone.ERROR) {
+                    BannerAlertCard(
+                        title = errorBanner.title,
+                        body = errorBanner.message,
+                        color = StatusDangerRed,
+                        icon = Icons.Filled.ErrorOutline,
+                        modifier = Modifier.testTag("visit_checkout_error_banner"),
+                        actionLabel = "Dismiss",
+                        onAction = onDismissError
+                    )
+                }
 
                 VisitModeSegmentHeader(
                     isCheckOut = true,

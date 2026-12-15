@@ -195,7 +195,7 @@ class LocationTrackingService : Service() {
 
         val isMock = TimeAndGeoUtils.isLocationMock(location)
         val battery = TimeAndGeoUtils.getBatteryLevel(this)
-        val timestampIso = TimeAndGeoUtils.nowIsoInTimezone(timezone)
+        val timestampIso = TimeAndGeoUtils.nowUtcIso()
 
         // Motion awareness: detect stationary vs moving
         val prev = lastSavedLocation
@@ -326,7 +326,7 @@ class LocationTrackingService : Service() {
         val app = application as FieldTrackApplication
         val timezone = app.container.sessionStore.getTimezone()
         val today = TimeAndGeoUtils.todayDateKey(timezone)
-        val nowIso = TimeAndGeoUtils.nowIsoInTimezone(timezone)
+        val nowIso = TimeAndGeoUtils.nowUtcIso()
 
         TrackingStateHolder.update {
             it.copy(gpsGapActive = true, gpsGapReason = reason)
@@ -365,7 +365,7 @@ class LocationTrackingService : Service() {
         if (activeOpenGapId == null && !TrackingStateHolder.state.value.gpsGapActive) return
         val app = application as FieldTrackApplication
         val today = TimeAndGeoUtils.todayDateKey(timezone)
-        val nowIso = TimeAndGeoUtils.nowIsoInTimezone(timezone)
+        val nowIso = TimeAndGeoUtils.nowUtcIso()
         serviceScope.launch {
             val dao = app.container.database.localGapDao()
             val open = dao.getOpenGap(today)

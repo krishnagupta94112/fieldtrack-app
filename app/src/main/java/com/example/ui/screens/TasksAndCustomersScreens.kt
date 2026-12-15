@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.*
 import com.example.ui.components.*
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.FeedbackBanner
+import com.example.ui.viewmodel.FeedbackTone
 import com.example.util.TimeAndGeoUtils
 
 /**
@@ -435,13 +437,21 @@ fun CustomersScreen(
     onCloseHistory: () -> Unit,
     onCheckInCustomer: (CustomerDoc) -> Unit,
     onCreateCustomer: (CreateCustomerRequest, () -> Unit) -> Unit,
-    userName: String = "FT"
+    userName: String = "FT",
+    feedback: FeedbackBanner? = null,
+    onDismissFeedback: () -> Unit = {},
+    onClaimCustomer: (CustomerDoc) -> Unit = {}
 ) {
     val context = LocalContext.current
     val glass = LocalGlassColors.current
     var search by remember { mutableStateOf("") }
     var mineOnly by remember { mutableStateOf(true) }
     var showAddSheet by remember { mutableStateOf(false) }
+
+    // Always refresh latest assigned/unassigned customers when entering this section
+    LaunchedEffect(Unit) {
+        onSearch(mineOnly, search)
+    }
 
     val badgePalettes = remember {
         listOf(
@@ -459,7 +469,7 @@ fun CustomersScreen(
             contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Row: FieldTrack emblem + name left, initials avatar right (matching 05-customers)
+            // Top Row: FieldTrack emblem + name left, refresh + initials avatar right (matching 05-customers)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -470,7 +480,17 @@ fun CustomersScreen(
                         FieldTrackBrandEmblem(size = 34.dp)
                         Text("FieldTrack", style = MaterialTheme.typography.titleLarge, color = AuroraBlue, fontWeight = FontWeight.Bold)
                     }
-                    UserInitialsAvatar(name = userName, size = 44.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(
+                            onClick = { onSearch(mineOnly, search) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("refresh_customers_button")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh customers", tint = glass.textPrimary)
+                        }
+                        UserInitialsAvatar(name = userName, size = 44.dp)
+                    }
                 }
             }
 
@@ -498,13 +518,18 @@ fun CustomersScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val unassignedCount = customers.count { it.status != "queued" && it.assignedTo.isNullOrBlank() }
                         Text(
-                            text = "${customers.size} customers • ${if (mineOnly) "Mine & Unassigned" else "All Company"}",
+                            text = buildString {
+                                append("${customers.size} customers • ")
+                                append(if (mineOnly) "Mine & Unassigned" else "All Company")
+                                if (unassignedCount > 0) append(" • $unassignedCount unassigned")
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = AuroraCyan
                         )
                         Text(
-                            text = "Tap card for history",
+                            text = "Tap unassigned to claim",
                             style = MaterialTheme.typography.labelSmall,
                             color = glass.textMuted
                         )
@@ -512,12 +537,49 @@ fun CustomersScreen(
                 }
             }
 
+            feedback?.let { fb ->
+                item {
+                    val toneColor = when (fb.tone) {
+                        FeedbackTone.SUCCESS -> StatusWorkingGreen
+                        FeedbackTone.QUEUED -> StatusAmber
+                        FeedbackTone.ERROR -> StatusDangerRed
+                        FeedbackTone.INFO -> AuroraCyan
+                    }
+                    val toneIcon = when (fb.tone) {
+                        FeedbackTone.SUCCESS -> Icons.Filled.CheckCircle
+                        FeedbackTone.QUEUED -> Icons.Filled.CloudQueue
+                        FeedbackTone.ERROR -> Icons.Filled.ErrorOutline
+                        FeedbackTone.INFO -> Icons.Filled.Info
+                    }
+                    BannerAlertCard(
+                        title = fb.title,
+                        body = fb.message,
+                        color = toneColor,
+                        icon = toneIcon,
+                        actionLabel = "Dismiss",
+                        onAction = onDismissFeedback
+                    )
+                }
+            }
+
             items(customers, key = { it.id }) { customer ->
                 val palette = badgePalettes[kotlin.math.abs(customer.id.hashCode()) % badgePalettes.size]
+                val isQueued = customer.status == "queued"
+                val isUnassigned = !isQueued && customer.assignedTo.isNullOrBlank()
                 GlassCard(
+                    modifier = Modifier.testTag("customer_card_${customer.id}"),
                     cornerRadius = 24.dp,
+                    accentColor = when {
+                        isUnassigned -> StatusAmber
+                        isQueued -> StatusAmber
+                        else -> null
+                    },
                     contentPadding = PaddingValues(16.dp),
-                    onClick = { onOpenHistory(customer.id) }
+                    onClick = when {
+                        isUnassigned -> ({ if (!isBusy) onClaimCustomer(customer) })
+                        !isQueued -> ({ onOpenHistory(customer.id) })
+                        else -> null
+                    }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -525,7 +587,11 @@ fun CustomersScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         GlassIconBadge(
-                            icon = if (customer.assignedTo == null) Icons.Filled.LocationOn else Icons.Filled.Storefront,
+                            icon = when {
+                                isQueued -> Icons.Filled.CloudQueue
+                                isUnassigned -> Icons.Filled.LocationOn
+                                else -> Icons.Filled.Storefront
+                            },
                             contentDescription = customer.name,
                             colors = palette,
                             size = 54.dp,
@@ -546,15 +612,21 @@ fun CustomersScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                // Contract rule: label unassigned customers clearly
-                                if (customer.assignedTo == null) {
+                                if (isUnassigned) {
                                     Spacer(Modifier.width(6.dp))
                                     StatusPill("Unassigned", StatusAmber)
+                                } else if (isQueued) {
+                                    Spacer(Modifier.width(6.dp))
+                                    StatusPill("Queued", StatusAmber)
                                 }
                             }
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "${customer.code} • ${customer.totalVisits} visits • ${customer.contactPerson.ifBlank { customer.phone }}",
+                                text = if (isQueued) {
+                                    "Queued offline • ${customer.contactPerson.ifBlank { customer.phone }}"
+                                } else {
+                                    "${customer.code} • ${customer.totalVisits} visits • ${customer.contactPerson.ifBlank { customer.phone }}"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = AuroraCyan,
                                 maxLines = 1,
@@ -574,43 +646,90 @@ fun CustomersScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // 3 equal-width blue-to-violet gradient pill buttons matching 05-customers
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        CompactGradientPillButton(
-                            text = "Call",
-                            icon = Icons.Filled.Call,
-                            colors = listOf(AuroraBlue, AuroraIndigo),
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${customer.phone}"))
-                                runCatching { context.startActivity(intent) }
-                            },
-                            modifier = Modifier.weight(1f)
+                    if (isQueued) {
+                        Text(
+                            text = "Saved offline on this device. Will sync when connected.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StatusAmber
                         )
-                        CompactGradientPillButton(
-                            text = "Navigate",
-                            icon = Icons.Filled.LocationOn,
-                            colors = listOf(AuroraBlue, AuroraViolet),
-                            onClick = {
-                                val geoUri = if (customer.latitude != null && customer.longitude != null) {
-                                    Uri.parse("geo:${customer.latitude},${customer.longitude}?q=${customer.latitude},${customer.longitude}(${Uri.encode(customer.name)})")
-                                } else {
-                                    Uri.parse("geo:0,0?q=${Uri.encode(customer.address)}")
-                                }
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        CompactGradientPillButton(
-                            text = "Check-in",
-                            icon = Icons.Filled.CheckCircle,
-                            colors = listOf(AuroraIndigo, AuroraViolet),
-                            enabled = isClockedIn,
-                            onClick = { onCheckInCustomer(customer) },
-                            modifier = Modifier.weight(1f)
-                        )
+                    } else if (isUnassigned) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            CompactGradientPillButton(
+                                text = "Claim",
+                                icon = Icons.Filled.PersonAddAlt1,
+                                colors = listOf(AuroraTeal, AuroraBlue),
+                                enabled = !isBusy,
+                                tag = "claim_customer_${customer.id}",
+                                onClick = { onClaimCustomer(customer) },
+                                modifier = Modifier.weight(1.2f)
+                            )
+                            CompactGradientPillButton(
+                                text = "Call",
+                                icon = Icons.Filled.Call,
+                                colors = listOf(AuroraBlue, AuroraIndigo),
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${customer.phone}"))
+                                    runCatching { context.startActivity(intent) }
+                                },
+                                modifier = Modifier.weight(0.9f)
+                            )
+                            CompactGradientPillButton(
+                                text = "Navigate",
+                                icon = Icons.Filled.LocationOn,
+                                colors = listOf(AuroraIndigo, AuroraViolet),
+                                onClick = {
+                                    val geoUri = if (customer.latitude != null && customer.longitude != null) {
+                                        Uri.parse("geo:${customer.latitude},${customer.longitude}?q=${customer.latitude},${customer.longitude}(${Uri.encode(customer.name)})")
+                                    } else {
+                                        Uri.parse("geo:0,0?q=${Uri.encode(customer.address)}")
+                                    }
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }
+                                },
+                                modifier = Modifier.weight(0.9f)
+                            )
+                        }
+                    } else {
+                        // 3 equal-width blue-to-violet gradient pill buttons matching 05-customers
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            CompactGradientPillButton(
+                                text = "Call",
+                                icon = Icons.Filled.Call,
+                                colors = listOf(AuroraBlue, AuroraIndigo),
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${customer.phone}"))
+                                    runCatching { context.startActivity(intent) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactGradientPillButton(
+                                text = "Navigate",
+                                icon = Icons.Filled.LocationOn,
+                                colors = listOf(AuroraBlue, AuroraViolet),
+                                onClick = {
+                                    val geoUri = if (customer.latitude != null && customer.longitude != null) {
+                                        Uri.parse("geo:${customer.latitude},${customer.longitude}?q=${customer.latitude},${customer.longitude}(${Uri.encode(customer.name)})")
+                                    } else {
+                                        Uri.parse("geo:0,0?q=${Uri.encode(customer.address)}")
+                                    }
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactGradientPillButton(
+                                text = "Check-in",
+                                icon = Icons.Filled.CheckCircle,
+                                colors = listOf(AuroraIndigo, AuroraViolet),
+                                enabled = isClockedIn,
+                                onClick = { onCheckInCustomer(customer) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -689,10 +808,10 @@ fun CustomersScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Add Field Customer", style = MaterialTheme.typography.headlineMedium)
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Business / Customer Name*") }, singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Business / Customer Name*") }, singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().testTag("add_customer_name"))
                 OutlinedTextField(value = contactPerson, onValueChange = { contactPerson = it }, label = { Text("Contact Person") }, singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number*") }, singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address*") }, minLines = 2, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number*") }, singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().testTag("add_customer_phone"))
+                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address*") }, minLines = 2, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().testTag("add_customer_address"))
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
                 GradientActionButton(
                     text = "Save Customer",
@@ -710,7 +829,7 @@ fun CustomersScreen(
                     enabled = name.trim().length >= 2 && phone.trim().length >= 7 && address.trim().length >= 3,
                     loading = isBusy,
                     icon = Icons.Filled.Save,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("save_customer_button")
                 )
                 Spacer(Modifier.height(28.dp))
             }
